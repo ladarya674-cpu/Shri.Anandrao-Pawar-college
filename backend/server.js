@@ -58,9 +58,29 @@ if (
   process.exit(1)
 }
 
+<<<<<<< HEAD
 const loginAttempts = new Map()
 
 const enquiryAttempts = new Map()
+=======
+// ─── Paths ────────────────────────────────────────────────────────────────────
+const DATA_FILE = path.join(__dirname, 'data', 'notices.json');
+const EVENTS_FILE = path.join(__dirname, 'data', 'events.json');
+const ENQUIRIES_FILE = path.join(__dirname, 'data', 'enquiries.json');
+const UPLOADS_DIR = path.join(__dirname, 'uploads');
+
+// Ensure uploads directory exists
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+// Ensure enquiries file exists
+if (!fs.existsSync(ENQUIRIES_FILE)) {
+  fs.writeFileSync(ENQUIRIES_FILE, '[]', 'utf-8');
+}
+if (!fs.existsSync(EVENTS_FILE)) {
+  fs.writeFileSync(EVENTS_FILE, '[]', 'utf-8');
+}
+>>>>>>> 04d31be (Update Project)
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000
 
@@ -155,7 +175,28 @@ const upload = multer({
   limits: { fileSize: 20 * 1024 * 1024 }, // 20 MB max
 })
 
+<<<<<<< HEAD
 // ─── Multer — Gallery Upload Config ───────────────────────────────────────────
+=======
+const eventUpload = multer({
+  storage,
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith('image/') || file.mimetype.startsWith('video/')) cb(null, true);
+    else cb(new Error('Only image and video files are allowed.'), false);
+  },
+  limits: { fileSize: 50 * 1024 * 1024 },
+});
+
+// ─── Helpers — JSON Database ──────────────────────────────────────────────────
+function readNotices() {
+  try {
+    const raw = fs.readFileSync(DATA_FILE, 'utf-8');
+    return JSON.parse(raw);
+  } catch {
+    return [];
+  }
+}
+>>>>>>> 04d31be (Update Project)
 
 // ─── Multer — Gallery Upload Config ───────────────────────────────────────────
 
@@ -173,6 +214,18 @@ const galleryUpload = multer({
 })
 
 // Local JSON helpers removed in favor of PostgreSQL
+
+function readEvents() {
+  try {
+    return JSON.parse(fs.readFileSync(EVENTS_FILE, 'utf-8'));
+  } catch {
+    return [];
+  }
+}
+
+function writeEvents(events) {
+  fs.writeFileSync(EVENTS_FILE, JSON.stringify(events, null, 2), 'utf-8');
+}
 
 function formatBytes(bytes) {
   if (!bytes) return null
@@ -502,6 +555,7 @@ app.delete("/api/notices/:id", requireAdmin, async (req, res) => {
  * Get a single notice by ID
  */
 
+<<<<<<< HEAD
 app.get("/api/notices/:id", async (req, res) => {
   const { id } = req.params
 
@@ -511,6 +565,73 @@ app.get("/api/notices/:id", async (req, res) => {
   if (!uuidRegex.test(id))
     return res.status(400).json({ error: "Invalid ID format." })
 
+=======
+/**
+ * GET /api/events
+ * Returns college event photos sorted newest-first
+ */
+app.get('/api/events', (_req, res) => {
+  const events = readEvents();
+  const sorted = [...events].sort(
+    (a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)
+  );
+  res.json(sorted);
+});
+
+/**
+ * POST /api/events
+ * Create an event photo with title, description, and optional event date
+ */
+app.post('/api/events', requireAdmin, eventUpload.single('photo'), (req, res) => {
+  try {
+    const { title, description, eventDate } = req.body;
+    if (!title || !title.trim()) return res.status(400).json({ error: 'Event title is required.' });
+    if (!description || !description.trim()) return res.status(400).json({ error: 'Event description is required.' });
+    if (!req.file) return res.status(400).json({ error: 'Event photograph is required.' });
+
+    const event = {
+      id: uuidv4(),
+      title: title.trim(),
+      description: description.trim(),
+      eventDate: eventDate || '',
+      filename: req.file.filename,
+      mediaType: req.file.mimetype.startsWith('video/') ? 'video' : 'image',
+      originalName: req.file.originalname,
+      fileSize: formatBytes(req.file.size),
+      uploadedAt: new Date().toISOString(),
+    };
+
+    const events = readEvents();
+    events.unshift(event);
+    writeEvents(events);
+    res.status(201).json(event);
+  } catch (err) {
+    console.error('Error creating event:', err);
+    res.status(500).json({ error: 'Failed to create event.' });
+  }
+});
+
+/**
+ * DELETE /api/events/:id
+ * Delete an event and its photograph
+ */
+app.delete('/api/events/:id', requireAdmin, (req, res) => {
+  const events = readEvents();
+  const index = events.findIndex((event) => event.id === req.params.id);
+  if (index === -1) return res.status(404).json({ error: 'Event not found.' });
+
+  const [deleted] = events.splice(index, 1);
+  if (deleted.filename) {
+    const filePath = path.join(UPLOADS_DIR, deleted.filename);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  }
+  writeEvents(events);
+  res.json({ success: true, deleted });
+});
+
+// ─── Enquiries Helpers ────────────────────────────────────────────────────────
+function readEnquiries() {
+>>>>>>> 04d31be (Update Project)
   try {
     const { rows } = await query("SELECT * FROM notices WHERE id = $1", [id])
     if (rows.length === 0)

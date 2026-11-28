@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 import { useState, useEffect } from "react"
 import { Link } from "react-router"
 
@@ -40,10 +41,39 @@ export default function Home() {
   const [notices, setNotices] = useState<NoticeItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+=======
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import HeroSlider from '@/components/HeroSlider';
+import computerLabPhoto from '@/imports/1000323348.jpg';
+import libraryPhoto from '@/imports/1000323349.jpg';
+import chemLabPhoto from '@/imports/1000323352.jpg';
+import seminarHallPhoto from '@/imports/1000323353.jpg';
+
+const stats = [
+  { value: '550+', label: 'Enrolled Students', icon: '👨‍🎓' },
+  { value: '2018', label: 'Year Established', icon: '🏛️' },
+  { value: '6+', label: 'Academic Programs', icon: '📚' },
+  { value: 'Grade C', label: 'NAAC Accredited', icon: '⭐' },
+];
+
+interface Notice {
+  id: string;
+  title: string;
+  category: string;
+  important: boolean;
+  uploadedAt: string;
+}
+
+export default function Home() {
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [noticesLoading, setNoticesLoading] = useState(true);
+>>>>>>> 04d31be (Update Project)
 
   useEffect(() => {
     const fetchNotices = async () => {
       try {
+<<<<<<< HEAD
         const res = await fetch("/api/notices")
         if (!res.ok) throw new Error("Failed to fetch notices")
         const data = await res.json()
@@ -56,6 +86,21 @@ export default function Home() {
     }
     fetchNotices()
   }, [])
+=======
+        const response = await fetch('/api/notices');
+        if (!response.ok) throw new Error('Failed to load notices');
+        setNotices(await response.json());
+      } catch (error) {
+        console.error(error);
+      } finally {
+        setNoticesLoading(false);
+      }
+    };
+
+    fetchNotices();
+  }, []);
+
+>>>>>>> 04d31be (Update Project)
   return (
     <div className="bg-slate-50 text-slate-800">
       {/* 1. Dynamic Campus Photo Slideshow */}
@@ -91,11 +136,15 @@ export default function Home() {
                 Konkan region.
               </p>
               <p className="text-slate-600 text-sm leading-relaxed mb-6">
+<<<<<<< HEAD
                 Affiliated with the prestigious{" "}
                 <strong>University of Mumbai</strong> and accredited with{" "}
                 <strong>NAAC 'C' Grade</strong>, the college offers
                 comprehensive curricula across Arts, Commerce, and Science
                 disciplines for both Junior College and Undergraduate degrees.
+=======
+                Affiliated with the prestigious <strong>University of Mumbai</strong> and accredited with <strong>NAAC 'C' Grade</strong>, the college offers comprehensive curricula across Arts, Commerce, and Science disciplines for both Junior College and Undergraduate degrees.
+>>>>>>> 04d31be (Update Project)
               </p>
 
               {/* Action Buttons */}
@@ -152,12 +201,17 @@ export default function Home() {
                       C
                     </div>
                     <div className="min-w-0">
+<<<<<<< HEAD
                       <h4 className="font-semibold text-xs text-white">
                         NAAC 'C' Accredited
                       </h4>
                       <p className="text-[11px] text-blue-100 truncate">
                         Rigorous academic standards
                       </p>
+=======
+                      <h4 className="font-semibold text-xs text-white">NAAC 'C' Accredited</h4>
+                      <p className="text-[11px] text-blue-100 truncate">Rigorous academic standards</p>
+>>>>>>> 04d31be (Update Project)
                     </div>
                   </div>
 
@@ -347,6 +401,7 @@ export default function Home() {
 
                 {/* Notices List */}
                 <div className="divide-y divide-slate-100 flex-1 overflow-y-auto max-h-[380px]">
+<<<<<<< HEAD
                   {loading ? (
                     <div className="p-8 text-center text-slate-400">
                       <div className="animate-spin inline-block w-6 h-6 border-2 border-slate-200 border-t-[#1e3764] rounded-full mb-2" />
@@ -375,6 +430,38 @@ export default function Home() {
                             style={{
                               backgroundColor: n.important ? "#e07b00" : "#1e3764",
                             }}
+=======
+                  {noticesLoading ? (
+                    <p className="p-6 text-center text-xs text-slate-500">Loading notices...</p>
+                  ) : notices.length === 0 ? (
+                    <p className="p-6 text-center text-xs text-slate-500">No notices published yet.</p>
+                  ) : notices.map((n) => {
+                    const uploadedDate = new Date(n.uploadedAt);
+
+                    return (
+                    <Link
+                      key={n.id}
+                      to="/notices"
+                      className="p-4 hover:bg-amber-50/50 transition-colors flex items-start gap-3.5 group block"
+                    >
+                      {/* Date Badge */}
+                      <div
+                        className="flex-shrink-0 w-11 h-12 rounded-xl flex flex-col items-center justify-center text-white text-center shadow-sm"
+                        style={{ backgroundColor: n.important ? '#e07b00' : '#1e3764' }}
+                      >
+                        <span className="text-xs font-bold leading-none">{uploadedDate.getDate().toString().padStart(2, '0')}</span>
+                        <span className="text-[9px] uppercase font-semibold text-amber-200 leading-none mt-1">
+                          {uploadedDate.toLocaleString('en-IN', { month: 'short' })}
+                        </span>
+                      </div>
+
+                      {/* Content */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-1 flex-wrap">
+                          <span
+                            className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+                            style={{ backgroundColor: '#fff3e0', color: '#c06800' }}
+>>>>>>> 04d31be (Update Project)
                           >
                             <span className="text-xs font-bold leading-none">
                               {day}
@@ -384,6 +471,7 @@ export default function Home() {
                             </span>
                           </div>
 
+<<<<<<< HEAD
                           {/* Content */}
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1 flex-wrap">
@@ -414,6 +502,14 @@ export default function Home() {
                       )
                     })
                   )}
+=======
+                      <span className="text-slate-400 group-hover:text-[#e07b00] group-hover:translate-x-0.5 transition-all text-sm mt-2 flex-shrink-0">
+                        ›
+                      </span>
+                    </Link>
+                    );
+                  })}
+>>>>>>> 04d31be (Update Project)
                 </div>
 
                 {/* Notice Footer Link */}

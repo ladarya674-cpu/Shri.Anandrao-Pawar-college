@@ -125,7 +125,6 @@ export default function Footer() {
       {/* Copyright Bar */}
       <div className="border-t border-white/10 bg-slate-950/40">
         <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row justify-between items-center gap-2 text-xs text-slate-400 text-center sm:text-left">
-<<<<<<< HEAD
           <p>
             © {new Date().getFullYear()} Shriram Education Society's Shri.
             Anandrao Pawar College, Chiplun. All rights reserved.
@@ -133,10 +132,6 @@ export default function Footer() {
           <p className="text-amber-300 font-medium">
             Affiliated to University of Mumbai · NAAC Accredited
           </p>
-=======
-          <p>© {new Date().getFullYear()} Shriram Education Society's Shri. Anandrao Pawar College, Chiplun. All rights reserved.</p>
-          <p className="text-amber-300 font-medium">Affiliated to University of Mumbai · NAAC C Accredited</p>
->>>>>>> 04d31be (Update Project)
         </div>
       </div>
     </footer>

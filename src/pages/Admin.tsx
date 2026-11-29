@@ -41,18 +41,6 @@ interface GalleryItem {
   uploadedAt: string
 }
 
-interface EventPhoto {
-  id: string;
-  title: string;
-  description: string;
-  eventDate: string;
-  filename: string;
-  mediaType?: 'image' | 'video';
-  originalName: string;
-  fileSize: string | null;
-  uploadedAt: string;
-}
-
 interface Enquiry {
   id: string
 
@@ -105,7 +93,6 @@ export default function Admin() {
   const [loginSubmitting, setLoginSubmitting] = useState(false)
 
   // Tab: 'notices' | 'enquiries'
-<<<<<<< HEAD
 
   const [activeTab, setActiveTab] =
     useState<"notices" | "enquiries" | "gallery">(() => {
@@ -119,17 +106,6 @@ export default function Admin() {
 
     setActiveTab(tab)
   }
-=======
-  const [activeTab, setActiveTab] = useState<'notices' | 'events' | 'enquiries'>(() => {
-    const savedTab = sessionStorage.getItem(ADMIN_TAB_KEY);
-    return savedTab === 'events' || savedTab === 'enquiries' ? savedTab : 'notices';
-  });
-
-  const changeTab = (tab: 'notices' | 'events' | 'enquiries') => {
-    sessionStorage.setItem(ADMIN_TAB_KEY, tab);
-    setActiveTab(tab);
-  };
->>>>>>> 04d31be (Update Project)
 
   // ── Notices state ───────────────────────────────────────────────────────────
 
@@ -155,18 +131,6 @@ export default function Admin() {
   const [pdfError, setPdfError] = useState("")
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-
-  // ── Event photos state ─────────────────────────────────────────────────────
-  const [events, setEvents] = useState<EventPhoto[]>([]);
-  const [eventsLoading, setEventsLoading] = useState(false);
-  const [eventsError, setEventsError] = useState('');
-  const [showEventForm, setShowEventForm] = useState(false);
-  const [eventSubmitting, setEventSubmitting] = useState(false);
-  const [eventForm, setEventForm] = useState({ title: '', description: '', eventDate: '' });
-  const [eventPhoto, setEventPhoto] = useState<File | null>(null);
-  const [eventPhotoError, setEventPhotoError] = useState('');
-  const [previewEvent, setPreviewEvent] = useState<EventPhoto | null>(null);
-  const eventFileInputRef = useRef<HTMLInputElement>(null);
 
   // ── Enquiries state ─────────────────────────────────────────────────────────
 
@@ -255,29 +219,13 @@ export default function Admin() {
     }
   }
 
-  const fetchEvents = async () => {
-    setEventsLoading(true); setEventsError('');
-    try {
-      const res = await adminFetch('/api/events');
-      if (!res.ok) throw new Error('Server error: ' + res.status);
-      setEvents(await res.json());
-    } catch {
-      setEventsError('Could not load event photos. Make sure the backend is running.');
-    } finally { setEventsLoading(false); }
-  };
-
   useEffect(() => {
-<<<<<<< HEAD
     if (loggedIn) {
       fetchNotices()
       fetchEnquiries()
       fetchGallery()
     }
   }, [loggedIn])
-=======
-    if (loggedIn) { fetchNotices(); fetchEvents(); fetchEnquiries(); }
-  }, [loggedIn]);
->>>>>>> 04d31be (Update Project)
 
   // ── Login ───────────────────────────────────────────────────────────────────
 
@@ -405,38 +353,6 @@ export default function Admin() {
     }
   }
 
-  const handleEventPhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    setEventPhotoError('');
-    if (file) {
-      if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) { setEventPhotoError('Only image and video files are allowed.'); setEventPhoto(null); e.target.value = ''; return; }
-      if (file.size > 50 * 1024 * 1024) { setEventPhotoError('Media file too large. Max 50 MB.'); setEventPhoto(null); e.target.value = ''; return; }
-    }
-    setEventPhoto(file);
-  };
-
-  const handleAddEvent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!eventForm.title.trim() || !eventForm.description.trim() || !eventPhoto) return;
-    setEventSubmitting(true); setEventsError('');
-    try {
-      const fd = new FormData();
-      fd.append('title', eventForm.title.trim());
-      fd.append('description', eventForm.description.trim());
-      fd.append('eventDate', eventForm.eventDate);
-      fd.append('photo', eventPhoto);
-      const res = await adminFetch('/api/events', { method: 'POST', body: fd });
-      if (!res.ok) { const err = await res.json(); throw new Error(err.error || 'Upload failed'); }
-      await fetchEvents();
-      setEventForm({ title: '', description: '', eventDate: '' });
-      setEventPhoto(null);
-      if (eventFileInputRef.current) eventFileInputRef.current.value = '';
-      setShowEventForm(false);
-    } catch (error: unknown) {
-      setEventsError(error instanceof Error ? error.message : 'Failed to publish event photo.');
-    } finally { setEventSubmitting(false); }
-  };
-
   // ── Notice: Delete ──────────────────────────────────────────────────────────
 
   const handleDeleteNotice = async (id: string) => {
@@ -522,17 +438,6 @@ export default function Admin() {
       setGalleryError(e instanceof Error ? e.message : "Delete failed.")
     }
   }
-
-  const handleDeleteEvent = async (id: string) => {
-    if (!confirm('Delete this event photo?')) return;
-    try {
-      const res = await adminFetch(`/api/events/${id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Delete failed');
-      setEvents((prev) => prev.filter((event) => event.id !== id));
-    } catch (error: unknown) {
-      setEventsError(error instanceof Error ? error.message : 'Delete failed.');
-    }
-  };
 
   // ── Enquiry: Mark as read ───────────────────────────────────────────────────
 
@@ -716,7 +621,6 @@ export default function Admin() {
         {/* Stats Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
           {[
-<<<<<<< HEAD
             { val: notices.length, label: "Active Notices", icon: "📋" },
 
             {
@@ -741,12 +645,6 @@ export default function Admin() {
               icon: "📬",
               highlight: unreadCount > 0,
             },
-=======
-            { val: notices.length, label: 'Active Notices', icon: '📋' },
-            { val: events.length, label: 'Event Photos', icon: '📸' },
-            { val: notices.filter((n) => n.important).length, label: 'Urgent Notices', icon: '⚠️' },
-            { val: unreadCount, label: 'Unread Enquiries', icon: '📬', highlight: unreadCount > 0 },
->>>>>>> 04d31be (Update Project)
           ].map((s) => (
             <div
               key={s.label}
@@ -787,7 +685,6 @@ export default function Admin() {
             📋 Notice Board
           </button>
           <button
-<<<<<<< HEAD
             onClick={() => changeTab("enquiries")}
             className={`px-5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${
               activeTab === "enquiries"
@@ -798,18 +695,6 @@ export default function Admin() {
               backgroundColor:
                 activeTab === "enquiries" ? "#1e3764" : "transparent",
             }}
-=======
-            onClick={() => changeTab('events')}
-            className={`px-5 py-2 rounded-xl text-sm font-semibold transition-all ${activeTab === 'events' ? 'text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
-            style={{ backgroundColor: activeTab === 'events' ? '#1e3764' : 'transparent' }}
-          >
-            📸 Event Photos
-          </button>
-          <button
-            onClick={() => changeTab('enquiries')}
-            className={`px-5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'enquiries' ? 'text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
-            style={{ backgroundColor: activeTab === 'enquiries' ? '#1e3764' : 'transparent' }}
->>>>>>> 04d31be (Update Project)
           >
             📬 Student Enquiries
             {unreadCount > 0 && (
@@ -1137,90 +1022,6 @@ export default function Admin() {
                 ))}
               </div>
             )}
-          </div>
-        )}
-
-        {/* ── EVENT PHOTOS TAB ────────────────────────────────────────────────── */}
-        {activeTab === 'events' && (
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between px-6 py-4 border-b border-slate-200 gap-3" style={{ backgroundColor: '#f8fafc' }}>
-              <div>
-                <h2 className="font-bold text-base sm:text-lg text-[#1e3764]" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>College Event Photos</h2>
-                <p className="text-xs text-slate-500">Upload event photographs with a title and description for the student gallery.</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={fetchEvents} className="text-xs px-3 py-2 border border-slate-300 rounded-xl hover:bg-slate-50 transition-colors font-medium text-slate-600">🔄 Refresh</button>
-                <button type="button" onClick={() => setShowEventForm(!showEventForm)} className="text-xs px-4 py-2 text-white rounded-xl font-semibold transition-colors shadow-sm" style={{ backgroundColor: '#e07b00' }}>
-                  {showEventForm ? '✕ Close Form' : '+ Add Event Photo'}
-                </button>
-              </div>
-            </div>
-
-            {showEventForm && (
-              <form onSubmit={handleAddEvent} className="p-6 bg-amber-50/50 border-b border-amber-200 space-y-4">
-                <h3 className="font-bold text-sm text-[#1e3764]">Publish Event Photograph</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Event Title <span className="text-red-500">*</span></label>
-                    <input type="text" required value={eventForm.title} onChange={(e) => setEventForm({ ...eventForm, title: e.target.value })} placeholder="Annual Sports Day 2026" className="w-full border border-slate-300 rounded-xl px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#e07b00]" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Event Date</label>
-                    <input type="date" value={eventForm.eventDate} onChange={(e) => setEventForm({ ...eventForm, eventDate: e.target.value })} className="w-full border border-slate-300 rounded-xl px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#e07b00]" />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Description <span className="text-red-500">*</span></label>
-                  <textarea required value={eventForm.description} onChange={(e) => setEventForm({ ...eventForm, description: e.target.value })} placeholder="Describe the event and student participation..." rows={3} className="w-full border border-slate-300 rounded-xl px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#e07b00] resize-none" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Event Photo or Video <span className="text-red-500">*</span> <span className="text-slate-400 font-normal">(Images or MP4/WebM/MOV, max 50 MB)</span></label>
-                  <div className="border-2 border-dashed border-slate-300 rounded-xl p-4 bg-white hover:border-[#e07b00] transition-colors cursor-pointer" onClick={() => eventFileInputRef.current?.click()}>
-                    <input ref={eventFileInputRef} type="file" accept="image/*,video/*" onChange={handleEventPhotoChange} className="hidden" />
-                    {eventPhoto ? (
-                      <div className="flex items-center gap-3"><span className="text-2xl">🖼️</span><div className="flex-1 min-w-0"><p className="text-sm font-semibold text-slate-800 truncate">{eventPhoto.name}</p><p className="text-xs text-slate-500">{(eventPhoto.size / 1024).toFixed(0)} KB</p></div><button type="button" onClick={(e) => { e.stopPropagation(); setEventPhoto(null); if (eventFileInputRef.current) eventFileInputRef.current.value = ''; }} className="text-xs text-red-500 hover:text-red-700 font-semibold px-2 py-1 rounded-lg hover:bg-red-50">Remove</button></div>
-                    ) : (
-                      <div className="text-center"><span className="text-3xl block mb-1">📷</span><p className="text-sm font-medium text-slate-600">Click to select event photo or video</p><p className="text-xs text-slate-400 mt-0.5">Images and videos · Max 50 MB</p></div>
-                    )}
-                  </div>
-                  {eventPhotoError && <p className="text-xs text-red-600 mt-1.5 font-medium">{eventPhotoError}</p>}
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setShowEventForm(false)} className="text-xs px-4 py-2 border border-slate-300 rounded-xl hover:bg-white">Cancel</button>
-                  <button type="submit" disabled={eventSubmitting || !eventPhoto} className="text-xs px-5 py-2 text-white font-semibold rounded-xl shadow-sm disabled:opacity-60 flex items-center gap-2" style={{ backgroundColor: '#1e3764' }}>{eventSubmitting ? 'Uploading...' : 'Publish Event Photo'}</button>
-                </div>
-              </form>
-            )}
-
-            {eventsError && <div className="mx-6 my-4 bg-red-50 border border-red-200 rounded-xl p-3 text-red-700 text-xs"><span className="font-bold">⚠️ </span>{eventsError}</div>}
-            {eventsLoading ? (
-              <div className="p-12 text-center text-slate-400"><div className="animate-spin inline-block w-8 h-8 border-4 border-slate-200 border-t-[#1e3764] rounded-full mb-3" /><p className="text-sm font-medium">Loading event photos...</p></div>
-            ) : events.length === 0 ? (
-              <div className="p-12 text-center text-slate-400"><span className="text-4xl block mb-2">📷</span><p className="text-sm font-semibold text-slate-600">No event photos yet.</p><p className="text-xs mt-1">Click "+ Add Event Photo" to publish the first event.</p></div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 p-4 sm:p-6">
-                {events.map((event) => (
-                  <div key={event.id} className="border border-slate-200 rounded-xl overflow-hidden bg-white">
-                    <button type="button" onClick={() => setPreviewEvent(event)} className="block w-full h-40 bg-slate-900 cursor-zoom-in" aria-label={`Preview ${event.title}`}>
-                      {event.mediaType === 'video' ? <video src={`/api/uploads/${event.filename}`} className="w-full h-full object-cover" muted /> : <img src={`/api/uploads/${event.filename}`} alt={event.title} className="w-full h-full object-cover hover:scale-105 transition-transform duration-300" />}
-                    </button>
-                    <div className="p-4"><p className="font-bold text-sm text-[#1e3764]">{event.title}</p><p className="text-xs text-slate-500 mt-1 line-clamp-2">{event.description}</p><div className="flex items-center justify-between mt-3"><span className="text-[10px] text-slate-400">{event.eventDate || formatDateShort(event.uploadedAt)}</span><button type="button" onClick={() => handleDeleteEvent(event.id)} className="text-xs text-red-600 hover:text-red-800 bg-red-50 px-2.5 py-1.5 rounded-lg font-medium">🗑 Delete</button></div></div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {previewEvent && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-sm p-4" onClick={() => setPreviewEvent(null)}>
-            <div className="relative max-w-5xl w-full max-h-[90vh] flex flex-col items-center" onClick={(e) => e.stopPropagation()}>
-              {previewEvent.mediaType === 'video' ? <video src={`/api/uploads/${previewEvent.filename}`} controls autoPlay className="max-h-[75vh] max-w-full rounded-xl shadow-2xl" /> : <img src={`/api/uploads/${previewEvent.filename}`} alt={previewEvent.title} className="max-h-[75vh] max-w-full object-contain rounded-xl shadow-2xl" />}
-              <div className="w-full flex items-center justify-between gap-4 mt-4 text-white">
-                <div className="min-w-0"><p className="font-bold text-base text-amber-300 truncate">{previewEvent.title}</p><p className="text-sm text-slate-300 line-clamp-2">{previewEvent.description}</p></div>
-                <button type="button" onClick={() => setPreviewEvent(null)} className="flex-shrink-0 px-4 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-semibold">Close (✕)</button>
-              </div>
-            </div>
           </div>
         )}
 

@@ -108,17 +108,12 @@ export default function Navbar() {
             {/* NAAC Badge */}
             <div className="flex flex-col items-center">
               <div className="flex flex-col items-center justify-center w-12 h-12 lg:w-14 lg:h-14 rounded-full border-2 border-amber-400 bg-amber-400/10">
-<<<<<<< HEAD
                 <span className="text-amber-300 font-bold text-[10px] lg:text-xs leading-none">
                   NAAC
                 </span>
                 <span className="text-white font-extrabold text-sm lg:text-base leading-none mt-0.5">
                   C
                 </span>
-=======
-                <span className="text-amber-300 font-bold text-[10px] lg:text-xs leading-none">NAAC</span>
-                <span className="text-white font-extrabold text-sm lg:text-base leading-none mt-0.5">C</span>
->>>>>>> 04d31be (Update Project)
               </div>
               <span className="text-slate-300 text-[10px] mt-1 font-medium">
                 Accredited

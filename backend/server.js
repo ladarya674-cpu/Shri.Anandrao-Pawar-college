@@ -1,4 +1,4 @@
-require("dotenv").config()
+if (require.main === module) require("dotenv").config({ quiet: true })
 
 /**
  * SAP College Notice Board — Express Backend
@@ -13,7 +13,7 @@ const cors = require("cors")
 
 const crypto = require("crypto")
 
-const path = require("path")
+const { createRateLimiter } = require("./rate-limit")
 
 const { v4: uuidv4 } = require("uuid")
 
@@ -27,6 +27,32 @@ const {
 } = require("./cloudinary")
 
 const app = express()
+
+async function cleanupAsset(removeAsset, key, operation) {
+  if (!key) return
+
+  try {
+    await removeAsset(key)
+  } catch {
+    console.error("Cloudinary cleanup pending", { operation, key })
+  }
+}
+
+async function cleanupAfterInsertFailure(error, removeAsset, key) {
+  if (!key) return
+
+  // Only compensate when PostgreSQL definitively rejected the insert.
+  // A lost connection can hide a committed insert, and a unique violation
+  // can indicate that the key is already in use.
+  if (/^(22|23)[0-9A-Z]{3}$/.test(error?.code) && error.code !== "23505") {
+    await cleanupAsset(removeAsset, key, "insert rejected")
+  } else {
+    console.error("Cloudinary cleanup pending", {
+      operation: "insert requires reconciliation",
+      key,
+    })
+  }
+}
 
 const PORT = Number(process.env.PORT) || 3001
 
@@ -58,44 +84,26 @@ if (
   process.exit(1)
 }
 
-const loginAttempts = new Map()
+const trustCloudflare =
+  process.env.NODE_ENV === "production" && process.env.TRUST_CLOUDFLARE_CLIENT_IP === "true"
 
-const enquiryAttempts = new Map()
-
-const LOGIN_WINDOW_MS = 15 * 60 * 1000
-
-const LOGIN_MAX_ATTEMPTS = 10
-
-const ENQUIRY_WINDOW_MS = 60 * 60 * 1000
-
-const ENQUIRY_MAX_ATTEMPTS = 20
-
-// Cleanup old rate limit entries to prevent memory leaks
-
-setInterval(
-  () => {
-    const now = Date.now()
-
-    for (const [key, attempts] of loginAttempts.entries()) {
-      const valid = attempts.filter((time) => now - time < LOGIN_WINDOW_MS)
-
-      if (valid.length === 0) loginAttempts.delete(key)
-      else loginAttempts.set(key, valid)
-    }
-
-    for (const [key, attempts] of enquiryAttempts.entries()) {
-      const valid = attempts.filter((time) => now - time < ENQUIRY_WINDOW_MS)
-
-      if (valid.length === 0) enquiryAttempts.delete(key)
-      else enquiryAttempts.set(key, valid)
-    }
-  },
-  5 * 60 * 1000,
-)
+const loginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxAttempts: 10,
+  message: "Too many login attempts. Try again later.",
+  trustCloudflare,
+})
+const enquiryLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  maxAttempts: 20,
+  message: "Too many enquiries submitted. Please try again later.",
+  trustCloudflare,
+})
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
 
 app.disable("x-powered-by")
+app.disable("trust proxy")
 
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff")
@@ -121,6 +129,9 @@ app.use((_req, res, next) => {
 
 app.use(cors({ origin: FRONTEND_ORIGIN }))
 
+app.post("/api/admin/login", loginLimiter.count)
+app.post("/api/enquiries", enquiryLimiter.count)
+
 app.use(express.json({ limit: "100kb" }))
 
 // Serve uploaded files via redirect to Object Storage
@@ -143,19 +154,19 @@ app.get("/api/uploads/:filename", (req, res) => {
 
 // ─── Multer — PDF Upload Config ───────────────────────────────────────────────
 
+class UploadTypeError extends Error {}
+
 const upload = multer({
   storage: multer.memoryStorage(),
   fileFilter: (_req, file, cb) => {
     if (file.mimetype === "application/pdf") {
       cb(null, true)
     } else {
-      cb(new Error("Only PDF files are allowed."), false)
+      cb(new UploadTypeError("Only PDF files are allowed."), false)
     }
   },
-  limits: { fileSize: 20 * 1024 * 1024 }, // 20 MB max
+  limits: { fileSize: 20 * 1024 * 1024, fields: 8, files: 1 }, // 20 MB max
 })
-
-// ─── Multer — Gallery Upload Config ───────────────────────────────────────────
 
 // ─── Multer — Gallery Upload Config ───────────────────────────────────────────
 
@@ -166,10 +177,10 @@ const galleryUpload = multer({
     if (allowedMime.includes(file.mimetype)) {
       cb(null, true)
     } else {
-      cb(new Error("Only JPEG, PNG, and WebP images are allowed."), false)
+      cb(new UploadTypeError("Only JPEG, PNG, and WebP images are allowed."), false)
     }
   },
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB max
+  limits: { fileSize: 5 * 1024 * 1024, fields: 8, files: 1 }, // 5 MB max
 })
 
 // Local JSON helpers removed in favor of PostgreSQL
@@ -206,30 +217,21 @@ function requireAdmin(req, res, next) {
 
   const authorization = req.get("authorization") || ""
 
-  const [scheme, token] = authorization.split(" ")
-
-  if (scheme !== "Bearer" || !token)
+  const bearer = /^Bearer (\S+)$/.exec(authorization)
+  if (!bearer)
     return res.status(401).json({ error: "Admin authentication required." })
 
-  const [payload, signature] = token.split(".")
-
-  if (!payload || !signature)
+  const parts = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/.exec(bearer[1])
+  if (!parts)
     return res.status(401).json({ error: "Invalid admin session." })
 
+  const [, payload, signature] = parts
   const expectedSignature = crypto
     .createHmac("sha256", SESSION_SECRET)
     .update(payload)
     .digest("base64url")
 
-  const signaturesMatch =
-    signature.length === expectedSignature.length &&
-    crypto.timingSafeEqual(
-      Buffer.from(signature),
-
-      Buffer.from(expectedSignature),
-    )
-
-  if (!signaturesMatch)
+  if (!safeEqual(signature, expectedSignature))
     return res.status(401).json({ error: "Invalid admin session." })
 
   try {
@@ -239,7 +241,7 @@ function requireAdmin(req, res, next) {
 
     if (
       session.sub !== ADMIN_USERNAME ||
-      typeof session.exp !== "number" ||
+      !Number.isSafeInteger(session.exp) ||
       session.exp <= Date.now()
     ) {
       return res.status(401).json({ error: "Admin session expired." })
@@ -256,52 +258,24 @@ function requireAdmin(req, res, next) {
 function safeEqual(left, right) {
   if (typeof left !== "string" || typeof right !== "string") return false
 
-  const leftBuffer = Buffer.from(left)
-
-  const rightBuffer = Buffer.from(right)
-
-  return (
-    leftBuffer.length === rightBuffer.length &&
-    crypto.timingSafeEqual(leftBuffer, rightBuffer)
-  )
+  const leftDigest = crypto.createHash("sha256").update(left).digest()
+  const rightDigest = crypto.createHash("sha256").update(right).digest()
+  return crypto.timingSafeEqual(leftDigest, rightDigest)
 }
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 
 app.post("/api/admin/login", (req, res) => {
-  const clientKey = req.ip || req.socket.remoteAddress || "unknown"
-
-  const now = Date.now()
-
-  const recentAttempts = (loginAttempts.get(clientKey) || []).filter(
-    (time) => now - time < LOGIN_WINDOW_MS,
-  )
-
-  if (recentAttempts.length >= LOGIN_MAX_ATTEMPTS) {
-    res.setHeader(
-      "Retry-After",
-      Math.ceil((LOGIN_WINDOW_MS - (now - recentAttempts[0])) / 1000),
-    )
-
-    return res
-      .status(429)
-      .json({ error: "Too many login attempts. Try again later." })
-  }
-
-  recentAttempts.push(now)
-
-  loginAttempts.set(clientKey, recentAttempts)
-
+  res.setHeader("Cache-Control", "no-store")
   const { username, password } = req.body || {}
 
-  if (
-    !safeEqual(username, ADMIN_USERNAME) ||
-    !safeEqual(password, ADMIN_PASSWORD)
-  ) {
+  const usernameMatches = safeEqual(username, ADMIN_USERNAME)
+  const passwordMatches = safeEqual(password, ADMIN_PASSWORD)
+  if (!usernameMatches || !passwordMatches) {
     return res.status(401).json({ error: "Invalid username or password." })
   }
 
-  loginAttempts.delete(clientKey)
+  loginLimiter.reset(req)
 
   res.json({ token: createAdminToken(), expiresIn: SESSION_DURATION_MS })
 })
@@ -329,8 +303,8 @@ app.get("/api/notices", async (_req, res) => {
       uploadedAt: r.created_at,
     }))
     res.json(notices)
-  } catch (err) {
-    console.error("Error fetching notices:", err)
+  } catch {
+    console.error("Error fetching notices")
     res.status(500).json({ error: "Failed to fetch notices" })
   }
 })
@@ -372,8 +346,7 @@ app.post(
 
       if (
         content &&
-        typeof content === "string" &&
-        content.trim().length > 5000
+        (typeof content !== "string" || content.trim().length > 5000)
       ) {
         return res.status(400).json({ error: "Content is too long." })
       }
@@ -382,8 +355,9 @@ app.post(
       let pdfKey = null
 
       if (req.file) {
-        const buffer = req.file.buffer
-        if (buffer.length < 5 || buffer.toString("utf-8", 0, 5) !== "%PDF-") {
+        const { buffer } = req.file
+        delete req.file.buffer
+        if (!/^%PDF-[12]\.[0-9][\r\n]/.test(buffer.toString("latin1", 0, 9))) {
           return res
             .status(400)
             .json({ error: "Uploaded file is not a valid PDF." })
@@ -413,19 +387,9 @@ app.post(
             now,
           ],
         )
-      } catch (dbErr) {
-        console.error("Database insert error:", dbErr.message)
-        if (pdfKey) {
-          try {
-            await deletePdf(pdfKey)
-            console.log(`Cleaned up orphaned Cloudinary object: ${pdfKey}`)
-          } catch (cleanupErr) {
-            console.error(
-              "Failed to clean up orphaned Cloudinary object:",
-              cleanupErr.message,
-            )
-          }
-        }
+      } catch (error) {
+        console.error("Database insert error", { operation: "create notice" })
+        await cleanupAfterInsertFailure(error, deletePdf, pdfKey)
         return res.status(500).json({ error: "Failed to create notice." })
       }
 
@@ -439,13 +403,9 @@ app.post(
         uploadedAt: now,
       }
 
-      console.log(
-        `[${now}] Notice created: "${notice.title}" | PDF: ${pdfKey || "none"}`,
-      )
-
       res.status(201).json(notice)
-    } catch (err) {
-      console.error("Error creating notice:", err)
+    } catch {
+      console.error("Error creating notice")
       res.status(500).json({ error: "Failed to create notice." })
     }
   },
@@ -467,32 +427,18 @@ app.delete("/api/notices/:id", requireAdmin, async (req, res) => {
 
   try {
     const { rows } = await query(
-      "SELECT pdf_key, title FROM notices WHERE id = $1",
+      "DELETE FROM notices WHERE id = $1 RETURNING pdf_key",
       [id],
     )
     if (rows.length === 0) {
       return res.status(404).json({ error: "Notice not found." })
     }
 
-    const deleted = rows[0]
-
-    // Delete PDF file from Cloudinary if it exists
-    if (deleted.pdf_key) {
-      await deletePdf(deleted.pdf_key)
-      console.log(
-        `[${new Date().toISOString()}] PDF deleted from Cloudinary: ${deleted.pdf_key}`,
-      )
-    }
-
-    await query("DELETE FROM notices WHERE id = $1", [id])
-
-    console.log(
-      `[${new Date().toISOString()}] Notice deleted: "${deleted.title}"`,
-    )
+    await cleanupAsset(deletePdf, rows[0].pdf_key, "notice deleted")
 
     res.json({ success: true })
-  } catch (err) {
-    console.error("Error deleting notice:", err)
+  } catch {
+    console.error("Error deleting notice")
     res.status(500).json({ error: "Failed to delete notice." })
   }
 })
@@ -528,8 +474,8 @@ app.get("/api/notices/:id", async (req, res) => {
         : null,
       uploadedAt: r.created_at,
     })
-  } catch (err) {
-    console.error("Error fetching notice:", err)
+  } catch {
+    console.error("Error fetching notice")
     res.status(500).json({ error: "Failed to fetch notice." })
   }
 })
@@ -559,8 +505,8 @@ app.get("/api/enquiries", requireAdmin, async (_req, res) => {
       submittedAt: r.created_at,
     }))
     res.json(enquiries)
-  } catch (err) {
-    console.error("Error fetching enquiries:", err)
+  } catch {
+    console.error("Error fetching enquiries")
     res.status(500).json({ error: "Failed to fetch enquiries." })
   }
 })
@@ -572,28 +518,7 @@ app.get("/api/enquiries", requireAdmin, async (_req, res) => {
  */
 
 app.post("/api/enquiries", async (req, res) => {
-  const { name, email, phone, subject, message } = req.body
-
-  const clientKey = req.ip || req.socket.remoteAddress || "unknown"
-
-  const now = Date.now()
-
-  const recentSubmissions = (enquiryAttempts.get(clientKey) || []).filter(
-    (time) => now - time < ENQUIRY_WINDOW_MS,
-  )
-
-  if (recentSubmissions.length >= ENQUIRY_MAX_ATTEMPTS) {
-    res.setHeader(
-      "Retry-After",
-      Math.ceil((ENQUIRY_WINDOW_MS - (now - recentSubmissions[0])) / 1000),
-    )
-
-    return res
-      .status(429)
-      .json({ error: "Too many enquiries submitted. Please try again later." })
-  }
-
-  enquiryAttempts.set(clientKey, recentSubmissions)
+  const { name, email, phone, subject, message } = req.body || {}
 
   // Validate required fields
 
@@ -639,6 +564,10 @@ app.post("/api/enquiries", async (req, res) => {
       .json({ error: "Only Gmail addresses (@gmail.com) are accepted." })
   }
 
+  if (subject && (typeof subject !== "string" || subject.length > 255)) {
+    return res.status(400).json({ error: "Invalid subject." })
+  }
+
   try {
     const id = uuidv4()
     const nowIso = new Date().toISOString()
@@ -665,13 +594,6 @@ app.post("/api/enquiries", async (req, res) => {
       ],
     )
 
-    recentSubmissions.push(now)
-    enquiryAttempts.set(clientKey, recentSubmissions)
-
-    console.log(
-      `[${nowIso}] New enquiry from: ${cleanName} <${cleanEmail}> — ${cleanSubject}`,
-    )
-
     const enquiry = {
       id,
       name: cleanName,
@@ -684,8 +606,8 @@ app.post("/api/enquiries", async (req, res) => {
     }
 
     res.status(201).json({ success: true, enquiry })
-  } catch (err) {
-    console.error("Error creating enquiry:", err)
+  } catch {
+    console.error("Error creating enquiry")
     res.status(500).json({ error: "Failed to submit enquiry." })
   }
 })
@@ -712,8 +634,8 @@ app.patch("/api/enquiries/:id/read", requireAdmin, async (req, res) => {
     if (rowCount === 0)
       return res.status(404).json({ error: "Enquiry not found." })
     res.json({ success: true })
-  } catch (err) {
-    console.error("Error updating enquiry:", err)
+  } catch {
+    console.error("Error updating enquiry")
     res.status(500).json({ error: "Failed to update enquiry." })
   }
 })
@@ -740,13 +662,9 @@ app.delete("/api/enquiries/:id", requireAdmin, async (req, res) => {
     if (rows.length === 0)
       return res.status(404).json({ error: "Enquiry not found." })
 
-    console.log(
-      `[${new Date().toISOString()}] Enquiry deleted from: ${rows[0].name}`,
-    )
-
     res.json({ success: true, deleted: rows[0] })
-  } catch (err) {
-    console.error("Error deleting enquiry:", err)
+  } catch {
+    console.error("Error deleting enquiry")
     res.status(500).json({ error: "Failed to delete enquiry." })
   }
 })
@@ -768,8 +686,8 @@ app.get("/api/gallery", async (_req, res) => {
       uploadedAt: r.created_at,
     }))
     res.json(gallery)
-  } catch (err) {
-    console.error("Error fetching gallery:", err)
+  } catch {
+    console.error("Error fetching gallery")
     res.status(500).json({ error: "Failed to fetch gallery." })
   }
 })
@@ -796,8 +714,8 @@ app.get("/api/gallery/:id", async (req, res) => {
         : null,
       uploadedAt: r.created_at,
     })
-  } catch (err) {
-    console.error("Error fetching gallery item:", err)
+  } catch {
+    console.error("Error fetching gallery item")
     res.status(500).json({ error: "Failed to fetch gallery item." })
   }
 })
@@ -828,19 +746,21 @@ app.post(
         return res.status(400).json({ error: "Image file is required." })
       }
 
-      const buffer = req.file.buffer
+      const { buffer } = req.file
+      delete req.file.buffer
       if (buffer.length < 12) {
         return res
           .status(400)
           .json({ error: "Uploaded file is too small to be a valid image." })
       }
 
-      const hex = buffer.toString("hex", 0, 12).toUpperCase()
-      let isValidImage = false
-      if (hex.startsWith("FFD8FF")) isValidImage = true // JPEG
-      if (hex.startsWith("89504E47")) isValidImage = true // PNG
-      if (hex.startsWith("52494646") && hex.substring(16, 24) === "57454250")
-        isValidImage = true // WEBP (RIFF...WEBP)
+      const { mimetype } = req.file
+      const isValidImage =
+        (mimetype === "image/jpeg" && buffer.toString("hex", 0, 3) === "ffd8ff") ||
+        (mimetype === "image/png" && buffer.toString("hex", 0, 8) === "89504e470d0a1a0a") ||
+        (mimetype === "image/webp" &&
+          buffer.toString("latin1", 0, 4) === "RIFF" &&
+          buffer.toString("latin1", 8, 12) === "WEBP")
 
       if (!isValidImage) {
         return res
@@ -870,17 +790,9 @@ app.post(
             now,
           ],
         )
-      } catch (dbErr) {
-        console.error("Database insert error:", dbErr.message)
-        try {
-          await deleteImage(imageKey)
-          console.log(`Cleaned up orphaned Cloudinary object: ${imageKey}`)
-        } catch (cleanupErr) {
-          console.error(
-            "Failed to clean up orphaned Cloudinary object:",
-            cleanupErr.message,
-          )
-        }
+      } catch (error) {
+        console.error("Database insert error", { operation: "create gallery item" })
+        await cleanupAfterInsertFailure(error, deleteImage, imageKey)
         return res.status(500).json({ error: "Failed to create gallery item." })
       }
 
@@ -892,12 +804,9 @@ app.post(
         uploadedAt: now,
       }
 
-      console.log(
-        `[${now}] Gallery item created: "${galleryItem.title}" | Image: ${imageKey}`,
-      )
       res.status(201).json(galleryItem)
-    } catch (err) {
-      console.error("Error creating gallery item:", err)
+    } catch {
+      console.error("Error creating gallery item")
       res.status(500).json({ error: "Failed to create gallery item." })
     }
   },
@@ -912,30 +821,18 @@ app.delete("/api/gallery/:id", requireAdmin, async (req, res) => {
 
   try {
     const { rows } = await query(
-      "SELECT image_key, title FROM gallery WHERE id = $1",
+      "DELETE FROM gallery WHERE id = $1 RETURNING image_key",
       [id],
     )
     if (rows.length === 0) {
       return res.status(404).json({ error: "Gallery item not found." })
     }
 
-    const deleted = rows[0]
+    await cleanupAsset(deleteImage, rows[0].image_key, "gallery item deleted")
 
-    if (deleted.image_key) {
-      await deleteImage(deleted.image_key)
-      console.log(
-        `[${new Date().toISOString()}] Gallery image deleted from Cloudinary: ${deleted.image_key}`,
-      )
-    }
-
-    await query("DELETE FROM gallery WHERE id = $1", [id])
-
-    console.log(
-      `[${new Date().toISOString()}] Gallery item deleted: "${deleted.title}"`,
-    )
     res.json({ success: true })
-  } catch (err) {
-    console.error("Error deleting gallery item:", err)
+  } catch {
+    console.error("Error deleting gallery item")
     res.status(500).json({ error: "Failed to delete gallery item." })
   }
 })
@@ -956,16 +853,20 @@ app.use((err, _req, res, _next) => {
     }
   }
 
-  console.error("Server error:", err.message)
-
-  res
-    .status(400)
-    .json({ error: err.message || "An unexpected error occurred." })
+  if (err instanceof UploadTypeError) {
+    return res.status(400).json({ error: err.message })
+  }
+  if (err.type === "entity.too.large") {
+    return res.status(400).json({ error: "Request body is too large." })
+  }
+  res.status(400).json({ error: "Invalid request body." })
 })
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 
-app.listen(PORT, () => {
+module.exports = app
+
+if (require.main === module) app.listen(PORT, () => {
   console.log(`\n🎓 SAP College Notice Board Backend`)
 
   console.log(`   Running on http://localhost:${PORT}`)
@@ -974,10 +875,6 @@ app.listen(PORT, () => {
 
   console.log(`   Enquiries API: http://localhost:${PORT}/api/enquiries`)
   console.log(`   Gallery API:   http://localhost:${PORT}/api/gallery`)
-
-  console.log(
-    `   Uploads:       http://localhost:${PORT}/api/uploads/<filename>`,
-  )
 
   console.log(`\n   Ready!\n`)
 })

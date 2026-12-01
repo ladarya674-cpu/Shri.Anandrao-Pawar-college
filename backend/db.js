@@ -1,5 +1,27 @@
 const { Pool } = require("pg")
 
+const networkErrorCodes = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+  "EPIPE",
+  "CERT_HAS_EXPIRED",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+])
+
+function diagnosticCode(error) {
+  const code = error?.code
+  if (networkErrorCodes.has(code)) return code
+  // PostgreSQL server errors carry a five-character SQLSTATE and severity.
+  if (typeof error?.severity === "string" && typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) {
+    return code
+  }
+  return "UNKNOWN"
+}
+
 // Initialize the database connection pool using DATABASE_URL
 // The pool automatically manages concurrent connections
 const pool = new Pool({
@@ -7,8 +29,8 @@ const pool = new Pool({
 })
 
 // Centralized error handling for unexpected pool errors
-pool.on("error", (err) => {
-  console.error("Unexpected error on idle database client", err)
+pool.on("error", (error) => {
+  console.error("Unexpected error on idle database client", { code: diagnosticCode(error) })
   process.exit(-1)
 })
 
@@ -21,7 +43,7 @@ const query = async (text, params) => {
     return res
   } catch (error) {
     // Log the error internally but do not leak SQL statements or credentials
-    console.error("Database query error:", error.message)
+    console.error("Database query error", { code: diagnosticCode(error) })
     throw error
   }
 }

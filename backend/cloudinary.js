@@ -1,5 +1,14 @@
 const cloudinary = require("cloudinary").v2
 
+function logCloudinaryFailure(operation, resourceType, error) {
+  const status = error?.http_code
+  const metadata = { operation, resourceType }
+  if (Number.isInteger(status) && status >= 400 && status <= 599) {
+    metadata.httpStatus = status
+  }
+  console.error("Cloudinary operation failed", metadata)
+}
+
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
   api_key: process.env.CLOUDINARY_API_KEY,
@@ -21,7 +30,7 @@ const uploadImage = (buffer, publicId) => {
       },
       (error, result) => {
         if (error) {
-          console.error("Cloudinary image upload error:", error.message)
+          logCloudinaryFailure("upload", "image", error)
           return reject(new Error("Failed to upload image to Cloudinary"))
         }
         resolve(result)
@@ -46,7 +55,7 @@ const uploadPdf = (buffer, publicId) => {
       },
       (error, result) => {
         if (error) {
-          console.error("Cloudinary PDF upload error:", error.message)
+          logCloudinaryFailure("upload", "raw", error)
           return reject(new Error("Failed to upload PDF to Cloudinary"))
         }
         resolve(result)
@@ -70,8 +79,8 @@ const deleteImage = async (publicId) => {
       throw new Error(`Unexpected result from Cloudinary: ${result.result}`)
     }
     return true
-  } catch (err) {
-    console.error("Cloudinary image deletion error:", err.message)
+  } catch (error) {
+    logCloudinaryFailure("delete", "image", error)
     throw new Error("Failed to delete image from Cloudinary")
   }
 }
@@ -90,8 +99,8 @@ const deletePdf = async (publicId) => {
       throw new Error(`Unexpected result from Cloudinary: ${result.result}`)
     }
     return true
-  } catch (err) {
-    console.error("Cloudinary PDF deletion error:", err.message)
+  } catch (error) {
+    logCloudinaryFailure("delete", "raw", error)
     throw new Error("Failed to delete PDF from Cloudinary")
   }
 }

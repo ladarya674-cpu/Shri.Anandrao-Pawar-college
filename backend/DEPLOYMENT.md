@@ -12,7 +12,7 @@ This document outlines the production architecture, environment configuration, a
 **Backend:**
 - **Framework:** Node.js + Express
 - **Hosting:** Render
-- **Port:** Render dynamically assigns the `$PORT`. The backend must bind to `process.env.PORT`.
+- **Port:** Render provides the production `PORT`. The backend binds to it and uses `3001` as its local fallback.
 
 **Database:**
 - **Provider:** Neon PostgreSQL
@@ -41,7 +41,6 @@ This document outlines the production architecture, environment configuration, a
 Ensure these are securely configured within your Render dashboard:
 
 ```text
-PORT=3001
 ADMIN_USERNAME=your_secure_admin_username
 ADMIN_PASSWORD=your_secure_admin_password
 ADMIN_SESSION_SECRET=a_long_cryptographically_secure_random_string
@@ -58,13 +57,13 @@ CLOUDINARY_API_SECRET=your_cloudinary_secret
 
 ### Local Development
 - **Frontend Server:** Runs via Vite development server on `localhost:8443` (or similar).
-- **Backend Server:** Runs locally via `node server.js` on `localhost:3001`.
+- **Backend Server:** Runs locally via `node server.js` and defaults to `localhost:3001` when `PORT` is unset.
 - **Proxy:** Vite handles `/api` proxying to `localhost:3001` via `vite.config.ts`.
 
 ### Production
 - **Frontend Build:** Built to static files via `npm run build` and published to Netlify from the `dist` directory.
 - **Backend Hosting:** Deployed to Render.
-- **Frontend/API Routing:** The `/api/*` production proxy is not yet configured on the frontend. It will be explicitly configured in the Netlify settings or via an edge function *only after* the final Render backend URL is provisioned.
+- **Frontend/API Routing:** The root [netlify.toml](../netlify.toml) rewrites `/api/*` to `https://shri-anandrao-pawar-college.onrender.com/api/:splat`. The API rewrite precedes the SPA fallback to `/index.html`.
 
 ---
 
@@ -74,31 +73,48 @@ CLOUDINARY_API_SECRET=your_cloudinary_secret
 - **Frontend Build Command:** `npm run build`
 - **Netlify Publish Directory:** `dist`
 
-### Database Initialization & Migration
+## One-time database initialization and migration
 
-Before the application can accept traffic on production, the schema must be initialized:
+`backend/db-init.js` initializes the schema when provisioning a new database. `backend/migrate-data.js` imports legacy records and may upload legacy media to Cloudinary. Both are one-time operations outside the routine deployment and smoke-test workflows.
 
-1. Connect your local environment to the production Neon `DATABASE_URL`.
-2. Run `node backend/db-init.js` to create the required tables.
-3. If migrating legacy data, run `node backend/migrate-data.js` to seed the database and upload legacy images/PDFs to Cloudinary.
+Production initialization or migration requires a separate review and explicit approval before execution. The review must confirm the target environment, backups and recovery procedure, and the scope of any database changes or media uploads.
 
 ---
 
 ## Production Deployment Checklist
 
-1. [ ] Provision a Neon PostgreSQL database and retrieve the `DATABASE_URL`.
-2. [ ] Provision a Cloudinary account and retrieve the Cloud Name, API Key, and Secret.
-3. [ ] Create a Render Web Service for the backend.
-4. [ ] Populate the Render Environment Variables securely.
-5. [ ] Run Database Initialization (`db-init.js`) targeting the Neon database.
-6. [ ] Deploy the backend on Render and copy the public URL.
-7. [ ] Deploy the frontend on Netlify.
-8. [ ] Configure the Netlify frontend to correctly proxy `/api` requests to the new Render backend URL.
+1. [ ] Confirm Render uses the approved environment and existing database and storage configuration.
+2. [ ] Deploy the backend on Render if it is part of the release.
+3. [ ] Confirm the checked-in Netlify API rewrite targets the intended Render service.
+4. [ ] Deploy the frontend on Netlify if it is part of the release.
+5. [ ] Run the read-only production smoke tests below.
 
-## Post-Deployment Smoke Tests
+## Rate limiting and trusted ingress
 
-Once deployed, verify the live environment with these smoke tests:
-- **Public API:** Navigate to `GET /api/notices` and ensure it responds with HTTP 200 and JSON data.
-- **Frontend Routing:** Hard-refresh a secondary frontend route (e.g. `/gallery` or `/notices`) to confirm the Netlify SPA fallback serves `index.html` without yielding a 404.
-- **Uploads/Storage:** Log in via the `/admin` portal. Upload a small test image to the Gallery and a PDF to Notices. Verify they appear in the UI and their assets resolve through the backend Cloudinary proxy redirect.
-- **Deletions:** Delete the test assets to ensure the compensation logic successfully removes them from Cloudinary and Neon.
+Login and enquiry limits are in-memory and per instance. They reset when a process restarts and are independent across replicas. Each limiter keeps at most 10,000 client counters and expires attempts on its configured window. Limited requests receive HTTP 429 with a `Retry-After` value in seconds.
+
+`TRUST_CLOUDFLARE_CLIENT_IP` is disabled by default. Enable it explicitly only in production and only when every ingress path overwrites `CF-Connecting-IP` at a trusted edge and direct access that bypasses that edge is blocked. The limiter uses the validated socket address when trust is disabled or the trusted header is absent or invalid. Behind a proxy this may be the proxy address, so clients may share a limit. The limiter ignores `X-Forwarded-For`.
+
+## Cloudinary orphan reconciliation
+
+Notice and gallery deletes remove the database row first. A successful row deletion still returns `{ "success": true }` when Cloudinary cleanup fails. The backend logs `Cloudinary cleanup pending` with the operation and public ID for follow-up. A database delete failure never triggers asset deletion.
+
+After an upload, the backend attempts cleanup when PostgreSQL definitively rejects the insert with a data or constraint error, excluding unique violations. An uncertain insert outcome or a unique violation leaves the asset in place for reconciliation because a row may reference it. Failed upload requests or a process interruption can also leave unlogged assets.
+
+For an authorized cleanup:
+
+1. In the correct environment, inventory Cloudinary public IDs under `sap-college/notices/` (resource type `raw`) and `sap-college/gallery/` (resource type `image`). Use pending-cleanup logs to prioritize candidates.
+2. Compare those IDs with a read-only export of non-null `notices.pdf_key` and `gallery.image_key` from the corresponding database. Exclude referenced IDs and any asset used by another application or environment. Allow a grace period for in-flight uploads and investigate uncertain requests before treating a missing reference as final.
+3. Review candidates individually and recheck references immediately before removing any asset. Delete only approved, confirmed orphans by exact public ID and resource type. Record the outcome and use delivery cache invalidation when appropriate.
+
+## Read-only production smoke tests
+
+- Request `GET /api/notices` and `GET /api/gallery` through Netlify. Expect HTTP 200 and a JSON array. An empty array is valid.
+- Hard-refresh a secondary frontend route such as `/gallery` or `/notices` to verify the Netlify SPA fallback.
+- If existing public media is available, open a published image or PDF to verify delivery through the existing asset route.
+
+## Production tests that write data
+
+Use staging for tests that create records, upload files, or delete records or assets. Running any of these tests in production requires separate, explicit approval covering the test records, uploads, deletions, and cleanup.
+
+For an approved production test, track the exact test record IDs and Cloudinary public IDs. Verify visibility and media delivery after creation. Delete only the approved test records and confirm Cloudinary cleanup separately by public ID.

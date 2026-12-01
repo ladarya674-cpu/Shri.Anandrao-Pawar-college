@@ -195,14 +195,6 @@ export default function Contact() {
                 >
                   <span aria-hidden="true">✉</span> Email the office
                 </a>
-                <a
-                  href="https://www.google.com/maps/search/?api=1&query=Kanganewadi%20Khend%20Chiplun"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-[#e07b00] hover:text-[#c06800] transition-colors"
-                >
-                  <span aria-hidden="true">↗</span> Open directions
-                </a>
               </div>
             </div>
 
@@ -245,8 +237,6 @@ export default function Contact() {
                 </div>
               </div>
             </div>
-
-            {/* Travel Directions */}
           </div>
 
           {/* Right Column: Enquiry Form */}

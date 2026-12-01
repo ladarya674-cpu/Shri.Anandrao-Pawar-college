@@ -40,6 +40,7 @@ export default function Home() {
   const [notices, setNotices] = useState<NoticeItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const [isPrincipalMessageExpanded, setIsPrincipalMessageExpanded] = useState(false)
 
   useEffect(() => {
     const fetchNotices = async () => {
@@ -273,31 +274,25 @@ export default function Home() {
                     </div>
                   </div>
 
-                  <div className="space-y-3 text-slate-600 text-sm leading-relaxed">
+                  <div className="min-w-0 space-y-3 text-slate-600 text-sm leading-relaxed">
                     <p className="italic text-slate-700 bg-amber-50/60 p-3 rounded-xl border-l-4 border-amber-500">
                       "Education is not merely the accumulation of facts; it is
                       the ignition of intellect, character building, and social
                       responsibility."
                     </p>
+                    <h3 className="text-base font-bold text-primary">
+                      Message from the Principal
+                    </h3>
+                    <p>Dear Students, Parents, and Well-Wishers,</p>
                     <p>
-                      Welcome to Shri. Anandrao Pawar Arts, Commerce and Science
-                      Mahavidyalaya, Kanganewadi, Khend, Chiplun. Under the
-                      visionary stewardship of{" "}
-                      <strong>Shriram Education Society</strong>, our
-                      institution has been fostering student potential since
-                      2018.
-                    </p>
-                    <p>
-                      We strive to create an academic environment embedded with
-                      sincerity, discipline, and modern pedagogical rigor,
-                      ensuring that our students excel in University
-                      examinations, competitive arenas, and societal leadership.
+                      It gives me immense pleasure to welcome you to Shri Anandrao Pawar
+                      Jr. and Sr. College.
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
+              <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <div>
                   <h4 className="font-bold text-sm sm:text-base text-[#1e3764]">
                     Principal
@@ -306,17 +301,54 @@ export default function Home() {
                     Shri. Anandrao Pawar Mahavidyalaya, Chiplun
                   </p>
                 </div>
-                <Link
-                  to="/about"
-                  className="text-xs font-semibold text-[#e07b00] hover:text-[#c06800] flex items-center gap-1"
+                <button
+                  type="button"
+                  aria-expanded={isPrincipalMessageExpanded}
+                  aria-controls="principal-message"
+                  onClick={() => setIsPrincipalMessageExpanded((expanded) => !expanded)}
+                  className="py-2 text-xs font-semibold text-accent-hover hover:underline"
                 >
-                  Read More <span>→</span>
-                </Link>
+                  {isPrincipalMessageExpanded ? "Read Less" : "Read More"}
+                </button>
+              </div>
+              <div
+                id="principal-message"
+                hidden={!isPrincipalMessageExpanded}
+                className="mt-4 space-y-3 text-slate-600 text-sm leading-relaxed"
+              >
+                <p>
+                  Education is the foundation of personal growth and social
+                  transformation. At our institution, we believe that every student
+                  possesses unique abilities and potential. Our responsibility is to
+                  provide the right guidance, opportunities, and encouragement to help
+                  each student grow academically, intellectually, socially, and
+                  morally.
+                </p>
+                <p>
+                  We are committed to fostering a culture of academic excellence,
+                  discipline, innovation, and mutual respect. Along with academic
+                  achievement, we emphasise character building, confidence, creativity,
+                  and the development of responsible citizenship.
+                </p>
+                <p>
+                  We encourage our students to remain curious, embrace challenges,
+                  uphold strong values, and pursue their goals with determination. We
+                  also value the trust and cooperation of parents and the dedicated
+                  efforts of our teaching and non-teaching staff in building a positive
+                  educational environment.
+                </p>
+                <p>
+                  Together, let us continue to create opportunities, inspire
+                  excellence, and shape a brighter future for our students.
+                </p>
+                <p>With best wishes,</p>
+                <p>Principal</p>
+                <p>Shri Anandrao Pawar Jr. and Sr. College</p>
               </div>
             </div>
 
             {/* Unified Themed Notice Board Widget */}
-            <div className="lg:col-span-5 flex flex-col">
+            <div className={`lg:col-span-5 flex flex-col ${isPrincipalMessageExpanded ? "lg:self-start" : ""}`}>
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-full">
                 {/* Notice Header */}
                 <div

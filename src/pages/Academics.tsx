@@ -1,5 +1,3 @@
-import { Link } from "react-router"
-
 const juniorStreams = [
   {
     stream: "Arts Stream",
@@ -73,50 +71,109 @@ const seniorDegrees = [
   },
 ]
 
-const academicDepartments = [
+type Faculty = {
+  name: "Arts" | "Commerce" | "Science"
+  subjects: readonly string[]
+}
+
+const collegeSubjectGroups: readonly { heading: string; faculties: readonly Faculty[] }[] = [
   {
-    faculty: "Faculty of Arts",
-
-    icon: "📚",
-
-    subjects: [
-      "Marathi",
-      "English",
-      "History",
-      "Economics",
-      "Geography",
-      "Political Science",
+    heading: "Junior College Subjects",
+    faculties: [
+      {
+        name: "Arts",
+        subjects: [
+          "Marathi",
+          "Hindi",
+          "English",
+          "History",
+          "Geography",
+          "Economics",
+        ],
+      },
+      {
+        name: "Commerce",
+        subjects: [
+          "Marathi",
+          "IT",
+          "English",
+          "Economics",
+          "Book Keeping & Accountancy",
+          "Organization of Commerce",
+          "Secretarial Practices",
+        ],
+      },
+      {
+        name: "Science",
+        subjects: [
+          "Marathi",
+          "IT",
+          "English",
+          "Chemistry",
+          "Physics",
+          "Mathematics",
+          "Geography",
+          "Biology",
+          "Geography",
+        ],
+      },
     ],
   },
-
   {
-    faculty: "Faculty of Commerce",
-
-    icon: "📊",
-
-    subjects: [
-      "Accountancy & Financial Management",
-      "Commerce",
-      "Business Economics",
-      "Business Communication",
-      "Information Technology (IT)",
-    ],
-  },
-
-  {
-    faculty: "Faculty of Science",
-
-    icon: "🔬",
-
-    subjects: [
-      "Chemistry",
-      "Physics",
-      "Mathematics",
-      "Biology",
-      "Information Technology (IT)",
+    heading: "Senior College Subjects",
+    faculties: [
+      {
+        name: "Arts",
+        subjects: [
+          "Marathi",
+          "English",
+          "History",
+          "Economics",
+          "Geography",
+        ],
+      },
+      {
+        name: "Commerce",
+        subjects: [
+          "Accountancy",
+          "Commerce",
+          "Business Economics",
+        ],
+      },
+      {
+        name: "Science",
+        subjects: [
+          "Chemistry",
+          "Physics",
+          "Mathematics",
+        ],
+      },
     ],
   },
 ]
+
+function EnrollmentBadge({ count }: { count: number }) {
+  return (
+    <span className="self-start shrink-0 sm:self-center px-3.5 py-1.5 rounded-full bg-amber-400 text-slate-950 font-bold text-xs shadow-sm">
+      {count} Students Enrolled
+    </span>
+  )
+}
+
+function FacultySubjectCard({ faculty }: { faculty: Faculty }) {
+  return (
+    <div className="min-w-0 p-5 rounded-xl bg-slate-50 border border-slate-200">
+      <h4 className="mb-3 pb-2 border-b border-slate-200 font-bold text-base text-primary">
+        Faculty of {faculty.name}
+      </h4>
+      <ul className="list-disc space-y-2 ps-5 text-sm leading-relaxed text-slate-700 wrap-break-word marker:text-amber-600">
+        {faculty.subjects.map((subject, index) => (
+          <li key={`${subject}-${index}`}>{subject}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
 
 export default function Academics() {
   return (
@@ -148,10 +205,9 @@ export default function Academics() {
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
           {/* Header */}
           <div
-            className="p-5 sm:p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            style={{ backgroundColor: "#1e3764" }}
+            className="bg-primary p-5 sm:p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
-            <div>
+            <div className="min-w-0">
               <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300 block mb-1">
                 Higher Secondary (11th & 12th)
               </span>
@@ -165,11 +221,7 @@ export default function Academics() {
                 Approved by Maharashtra State Board
               </p>
             </div>
-            <div className="flex items-center gap-2 self-start sm:self-center">
-              <span className="px-3.5 py-1.5 rounded-full bg-amber-400 text-slate-950 font-bold text-xs shadow-sm">
-                200 Students Enrolled
-              </span>
-            </div>
+            <EnrollmentBadge count={200} />
           </div>
 
           {/* Junior College Streams Grid */}
@@ -225,10 +277,9 @@ export default function Academics() {
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
           {/* Header */}
           <div
-            className="p-5 sm:p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            style={{ backgroundColor: "#2a4d8f" }}
+            className="bg-primary p-5 sm:p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
-            <div>
+            <div className="min-w-0">
               <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300 block mb-1">
                 Undergraduate Degree Programs
               </span>
@@ -242,11 +293,7 @@ export default function Academics() {
                 Affiliated to University of Mumbai · NAAC Accredited
               </p>
             </div>
-            <div className="flex items-center gap-2 self-start sm:self-center">
-              <span className="px-3.5 py-1.5 rounded-full bg-white/20 text-white font-semibold text-xs">
-                350 Students Enrolled
-              </span>
-            </div>
+            <EnrollmentBadge count={350} />
           </div>
 
           {/* Senior College Degree Programs */}
@@ -290,54 +337,29 @@ export default function Academics() {
           </div>
         </div>
 
-        {/* 3. Academic Departments & Faculties (Moved from About page) */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
-          <div className="text-center max-w-2xl mx-auto mb-8">
-            <p
-              className="text-xs font-bold uppercase tracking-wider mb-1"
-              style={{ color: "#e07b00" }}
-            >
+        {/* 3. Academic Faculties & Subject Disciplines */}
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="bg-primary px-6 sm:px-8 py-5 sm:py-6 text-left text-white">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-amber-300 mb-1">
               Academic Structure
             </p>
-            <h2
-              className="text-xl sm:text-2xl font-bold text-[#1e3764]"
-              style={{ fontFamily: "Fraunces, Georgia, serif" }}
-            >
+            <h2 className="text-xl sm:text-2xl font-bold">
               Academic Faculties & Subject Disciplines
             </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Curriculum disciplines offered across Arts, Commerce, and Science
-              faculties.
-            </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {academicDepartments.map((dept) => (
-              <div
-                key={dept.faculty}
-                className="p-5 rounded-xl bg-slate-50 border border-slate-200"
-              >
-                <div className="flex items-center gap-2 mb-3 pb-2 border-b border-slate-200">
-                  <span className="text-2xl">{dept.icon}</span>
-                  <h3
-                    className="font-bold text-sm sm:text-base text-[#1e3764]"
-                    style={{ fontFamily: "Fraunces, Georgia, serif" }}
-                  >
-                    {dept.faculty}
-                  </h3>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {dept.subjects.map((sub) => (
-                    <span
-                      key={sub}
-                      className="text-xs px-2.5 py-1 rounded-full font-medium"
-                      style={{ backgroundColor: "#fff3e0", color: "#c06800" }}
-                    >
-                      {sub}
-                    </span>
+          <div className="space-y-8 p-6 sm:p-8">
+            {collegeSubjectGroups.map(({ heading, faculties }) => (
+              <section key={heading}>
+                <h3 className="mb-4 border-b border-slate-200 pb-2 text-lg font-bold text-primary">
+                  {heading}
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {faculties.map((faculty) => (
+                    <FacultySubjectCard key={faculty.name} faculty={faculty} />
                   ))}
                 </div>
-              </div>
+              </section>
             ))}
           </div>
         </div>

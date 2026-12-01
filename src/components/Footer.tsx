@@ -2,6 +2,33 @@ import { Link } from "react-router"
 
 import logo from "@/imports/1000323357.jpg"
 
+const externalResources = [
+  {
+    label: "Maharashtra Scholarship Portal",
+    href: "https://mahadbt2.maharashtra.gov.in/college-student",
+  },
+  {
+    label: "Mumbai University Admission Portal",
+    href: "https://muugadmission.samarth.edu.in/index.php/site/login",
+  },
+  {
+    label: "Mumbai University NEP Syllabus",
+    href: "https://aams.uom.edu.in/",
+  },
+  {
+    label: "ABC ID Generation",
+    href: "https://accounts.digilocker.gov.in/v3/9c0d449105a75da347d153ab7952c1df8526ba409a66b3f263e2fae0a7517f0d--en",
+  },
+  {
+    label: "Mumbai University Student Portal",
+    href: "https://mu.samarth.edu.in/index.php/site/login",
+  },
+  {
+    label: "NAAC Official Website",
+    href: "https://naac.gov.in/index.php/en/",
+  },
+]
+
 export default function Footer() {
   return (
     <footer
@@ -120,6 +147,29 @@ export default function Footer() {
             </address>
           </div>
         </div>
+        <section
+          aria-labelledby="footer-resources-heading"
+          className="mt-6 border-t border-white/10 pt-6 sm:mt-8 sm:pt-8"
+        >
+          <h4
+            id="footer-resources-heading"
+            className="mb-3 text-xs font-bold uppercase tracking-wider text-white sm:text-sm"
+          >
+            Student &amp; Institutional Resources
+          </h4>
+          <ul className="grid grid-cols-1 gap-x-6 gap-y-1 text-xs sm:text-sm md:grid-cols-2 lg:grid-cols-3">
+            {externalResources.map(({ label, href }) => (
+              <li key={href} className="min-w-0">
+                <a
+                  href={href}
+                  className="flex min-h-11 items-center wrap-break-word rounded-sm py-2 transition-colors hover:text-amber-300 focus-visible:outline-2 focus-visible:outline-amber-300"
+                >
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
 
       {/* Copyright Bar */}

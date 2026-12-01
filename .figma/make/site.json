@@ -2,7 +2,7 @@
   "title": "Anandrav pawar college",
   "description": "Provides a comprehensive college website featuring home, academics, infrastructure, gallery, notices, contact, and admin pages for easy information access and management.",
   "robots": {
-    "index": false
+    "index": true
   },
   "accessibility": {
     "addBypassLinks": false,

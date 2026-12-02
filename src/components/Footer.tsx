@@ -5,7 +5,7 @@ import logo from "@/imports/1000323357.jpg"
 const externalResources = [
   {
     label: "Maharashtra Scholarship Portal",
-    href: "https://mahadbt2.maharashtra.gov.in/college-student",
+    href: "https://mahadbt2.maharashtra.gov.in/",
   },
   {
     label: "Mumbai University Admission Portal",

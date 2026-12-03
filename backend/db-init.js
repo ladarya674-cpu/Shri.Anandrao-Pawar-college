@@ -13,6 +13,7 @@ async function initDB() {
         content TEXT,
         important BOOLEAN NOT NULL DEFAULT false,
         pdf_key TEXT,
+        original_filename TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `)

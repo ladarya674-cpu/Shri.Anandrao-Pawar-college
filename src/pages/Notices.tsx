@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react"
+import { noticePdfUrl } from "./pdfApi"
 
 interface NoticeItem {
   id: string
@@ -500,9 +501,7 @@ export default function Notices() {
               <div className="flex gap-2">
                 {activeNoticeModal.filename ? (
                   <a
-                    href={`/api/uploads/${activeNoticeModal.filename}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href={noticePdfUrl(activeNoticeModal.filename)}
                     className="px-4 py-2 rounded-lg text-xs font-semibold text-white shadow-sm flex items-center gap-1.5 transition-colors"
                     style={{ backgroundColor: "#e07b00" }}
                     onMouseEnter={(e) =>

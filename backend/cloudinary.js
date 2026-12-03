@@ -51,16 +51,24 @@ const uploadPdf = (buffer, publicId) => {
       {
         resource_type: "raw",
         public_id: publicId,
-        overwrite: true,
+        overwrite: false,
+        timeout: 45_000,
       },
       (error, result) => {
         if (error) {
           logCloudinaryFailure("upload", "raw", error)
           return reject(new Error("Failed to upload PDF to Cloudinary"))
         }
+        if (result?.public_id !== publicId || result.existing || result.overwritten) {
+          return reject(new Error("Unexpected PDF upload result"))
+        }
         resolve(result)
       },
     )
+    uploadStream.once("error", error => {
+      logCloudinaryFailure("upload", "raw", error)
+      reject(new Error("Failed to upload PDF to Cloudinary"))
+    })
     uploadStream.end(buffer)
   })
 }

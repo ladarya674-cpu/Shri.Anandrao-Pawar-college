@@ -2,9 +2,11 @@ const assert = require("node:assert/strict")
 const { randomUUID } = require("node:crypto")
 const { once } = require("node:events")
 const { readFileSync } = require("node:fs")
+const { request: httpRequest } = require("node:http")
 const path = require("node:path")
 const { test } = require("node:test")
 const { clientIp, createRateLimiter } = require("./rate-limit")
+const { hasPdfFraming, sanitizePdfFilename } = require("./notice-pdf")
 
 const credentials = { username: "test-admin", password: randomUUID() }
 const writes = []
@@ -24,6 +26,7 @@ const adapters = {
     async uploadImage(buffer, key) { uploads.push({ size: buffer.length, key }) },
     async deletePdf() {},
     async deleteImage() {},
+    getCloudinaryUrl(key, type) { return `https://media.example/${type}/${key}` },
   },
 }
 for (const [name, adapter] of Object.entries(adapters)) {
@@ -41,6 +44,9 @@ Object.assign(process.env, {
   ADMIN_PASSWORD: credentials.password,
   ADMIN_SESSION_SECRET: randomUUID(),
   FRONTEND_ORIGIN: origin,
+  PDF_UPLOAD_TIMEOUT_MS: "1000",
+  PDF_DOWNLOAD_TIMEOUT_MS: "1000",
+  PDF_DOWNLOAD_MAX_BYTES: String(20 * 1024 * 1024),
   DATABASE_URL: "unused-test-adapter",
   CLOUDINARY_CLOUD_NAME: "unused-test-adapter",
   CLOUDINARY_API_KEY: "unused-test-adapter",
@@ -48,6 +54,48 @@ Object.assign(process.env, {
 })
 
 const app = require("./server")
+
+test("notice filenames retain readable names and remove unsafe components", () => {
+  for (const [input, expected] of [
+    ["Semester_5_Exam_TimeTable_2026.pdf", "Semester_5_Exam_TimeTable_2026.pdf"],
+    ["Exam timetable.pdf", "Exam timetable.pdf"],
+    ["परीक्षा 안내 😀.pdf", "परीक्षा 안내 😀.pdf"],
+    ["exam.final.v2.PDF", "exam.final.v2.PDF"],
+    ["exam.pdf.pdf", "exam.pdf"],
+    ["../../folder\\exam\r\n\u0000:final.pdf", "exam____final.pdf"],
+    ["a<b>c|d?e*f\".pdf", "a_b_c_d_e_f_.pdf"],
+    ["CON.pdf", "_CON.pdf"],
+    [".pdf", "notice.pdf"],
+  ]) {
+    assert.equal(sanitizePdfFilename(input), expected)
+  }
+  assert.ok(Buffer.byteLength(sanitizePdfFilename("界".repeat(150) + ".pdf")) <= 255)
+})
+
+test("PDF framing requires a valid header and a terminal EOF marker", () => {
+  for (const bytes of [
+    "%PDF-1.7\n%%EOF",
+    "%PDF-1.7\n%%EOF\n",
+    "%PDF-1.7\r\n%%EOF\r\n",
+    "%PDF-1.7\r%%EOF\r",
+    "%PDF-1.7\n%%EOF\0\t\n\f\r ",
+    "%PDF-1.7\n%%EOF\nupdated content\n%%EOF\n",
+  ]) {
+    assert.equal(hasPdfFraming(Buffer.from(bytes)), true, JSON.stringify(bytes))
+  }
+  for (const bytes of [
+    "",
+    "%%EOF",
+    "%PDF-1.7\npartial body",
+    "%PDF-1.7\n%%EOF\nincomplete update",
+    "%PDF-1.7\n%%EOF\ntrailing data",
+    "%PDF-1.7\n%%EOF\v",
+  ]) {
+    assert.equal(hasPdfFraming(Buffer.from(bytes)), false, JSON.stringify(bytes))
+  }
+  assert.equal(hasPdfFraming(null), false)
+  assert.equal(hasPdfFraming("%PDF-1.7\n%%EOF"), false)
+})
 
 test("client IP validation and safe fallback", () => {
   const req = {
@@ -162,7 +210,8 @@ test("HTTP API security and compatibility with isolated adapters", async (t) => 
   }))
   await once(server, "listening")
   const base = `http://127.0.0.1:${server.address().port}/api`
-  const request = (route, options) => fetch(base + route, options)
+  const localFetch = fetch
+  const request = (route, options) => localFetch(base + route, options)
   const post = (route, body, headers = {}) => request(route, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
@@ -222,6 +271,381 @@ test("HTTP API security and compatibility with isolated adapters", async (t) => 
     assert.ok(+blocked.headers.get("retry-after") > 0 && +blocked.headers.get("retry-after") <= 900)
   })
 
+  await t.test("direct notice CORS preflight and bearer checks precede multipart parsing", async () => {
+    const preflight = {
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "authorization,idempotency-key,content-type",
+    }
+    const allowed = await request("/notices", { method: "OPTIONS", headers: { ...preflight, origin } })
+    assert.equal(allowed.status, 204)
+    assert.equal(allowed.headers.get("access-control-allow-origin"), origin)
+    assert.match(allowed.headers.get("access-control-allow-methods"), /POST/)
+    assert.match(allowed.headers.get("access-control-allow-headers"), /Idempotency-Key/i)
+    const foreign = "https://foreign.example"
+    const blocked = await request("/notices", { method: "OPTIONS", headers: { ...preflight, origin: foreign } })
+    assert.equal(blocked.status, 403)
+    assert.equal(blocked.headers.get("access-control-allow-origin"), null)
+    const malformed = (headers) => request("/notices", {
+      method: "POST", headers: { "content-type": "multipart/form-data", ...headers }, body: "missing boundary",
+    })
+    assert.equal((await malformed({ origin: foreign, authorization })).status, 403)
+    assert.equal((await malformed({ origin })).status, 401)
+    assert.equal((await malformed({ origin, authorization })).status, 400)
+  })
+
+  function pdfForm() {
+    const body = new FormData()
+    body.set("title", "PDF transfer fixture")
+    body.set("category", "General")
+    body.set("pdf", new Blob(["%PDF-1.7\n%%EOF\n"], { type: "application/pdf" }), "fixture.pdf")
+    return body
+  }
+
+  function publish(key, signal) {
+    return request("/notices", {
+      method: "POST", headers: { origin, authorization, "Idempotency-Key": key }, body: pdfForm(), signal,
+    })
+  }
+
+  await t.test("incomplete PDF uploads never reach storage and release capacity", async t => {
+    const upload = t.mock.method(adapters["./cloudinary"], "uploadPdf", async () => {})
+    const remove = t.mock.method(adapters["./cloudinary"], "deletePdf", async () => {})
+    const query = t.mock.method(adapters["./db"], "query", async () => ({ rows: [] }))
+    const keyedHeaders = { origin, authorization, "Idempotency-Key": randomUUID() }
+
+    // Repeat each path so leaking either kind of request would exhaust both slots.
+    for (const headers of [keyedHeaders, keyedHeaders, { origin, authorization }, { origin, authorization }]) {
+      const body = pdfForm()
+      body.set("pdf", new Blob(["%PDF-1.7\npartial body"], { type: "application/pdf" }), "incomplete.pdf")
+      const response = await request("/notices", { method: "POST", headers, body })
+      assert.equal(response.status, 400)
+      assert.deepEqual(await response.json(), { error: "Uploaded file is not a complete PDF." })
+      assert.equal(upload.mock.callCount(), 0)
+      assert.equal(remove.mock.callCount(), 0)
+      assert.equal(query.mock.callCount(), 0)
+    }
+
+    const valid = await request("/notices", {
+      method: "POST", headers: { origin, authorization }, body: pdfForm(),
+    })
+    assert.equal(valid.status, 201)
+    assert.equal(upload.mock.callCount(), 1)
+    assert.equal(remove.mock.callCount(), 0)
+    assert.equal(query.mock.callCount(), 1)
+    assert.match(query.mock.calls[0].arguments[0], /INSERT INTO notices/)
+  })
+
+  await t.test("concurrent and completed PDF retries publish one notice", async t => {
+    const started = Promise.withResolvers()
+    const finish = Promise.withResolvers()
+    let stored
+    const upload = t.mock.method(adapters["./cloudinary"], "uploadPdf", async (_bytes, key) => {
+      assert.match(key, /\.pdf$/)
+      started.resolve()
+      await finish.promise
+    })
+    const write = t.mock.method(adapters["./db"], "query", async (sql, params) => {
+      if (sql.includes("INSERT INTO notices")) {
+        const [id, title, category, content, important, pdf_key, created_at, original_filename] = params
+        stored = { id, title, category, content, important, pdf_key, created_at, original_filename }
+      }
+      return { rows: stored?.id === params[0] ? [stored] : [] }
+    })
+    const key = randomUUID()
+    const first = publish(key)
+    try {
+      await started.promise
+      assert.equal((await publish(key)).status, 409)
+    } finally {
+      finish.resolve()
+    }
+    const created = await first
+    const retry = await publish(key)
+    assert.equal(created.status, 201)
+    assert.equal(retry.status, 200)
+    assert.deepEqual(await retry.json(), await created.json())
+    assert.equal(upload.mock.callCount(), 1)
+    assert.equal(write.mock.calls.filter(call => call.arguments[0].includes("INSERT INTO notices")).length, 1)
+  })
+
+  await t.test("PDF upload deadline and concurrency prevent late publication", async t => {
+    const started = Promise.withResolvers()
+    const finish = Promise.withResolvers()
+    let count = 0
+    t.mock.method(adapters["./cloudinary"], "uploadPdf", async () => {
+      if (++count === 2) started.resolve()
+      await finish.promise
+    })
+    const db = t.mock.method(adapters["./db"], "query", async () => ({ rows: [] }))
+    const cleaned = Promise.withResolvers()
+    const keys = new Set()
+    t.mock.method(adapters["./cloudinary"], "deletePdf", async key => {
+      keys.add(key)
+      if (keys.size === 2) cleaned.resolve()
+    })
+    const first = publish(randomUUID())
+    const second = publish(randomUUID())
+    try {
+      await started.promise
+      assert.equal((await publish(randomUUID())).status, 503)
+      assert.equal((await first).status, 504)
+      assert.equal((await second).status, 504)
+    } finally {
+      finish.resolve()
+    }
+    await cleaned.promise
+    assert.equal(db.mock.calls.some(call => call.arguments[0].includes("INSERT INTO notices")), false)
+  })
+
+  await t.test("the upload deadline also covers a stalled multipart request body", async () => {
+    const upload = httpRequest(base + "/notices", {
+      method: "POST",
+      headers: { authorization, "Content-Type": "multipart/form-data; boundary=fixture" },
+      signal: AbortSignal.timeout(5000),
+    })
+    const response = once(upload, "response")
+    upload.write("--fixture\r\n")
+    try {
+      const [result] = await response
+      assert.equal(result.statusCode, 504)
+      assert.equal(result.headers.connection, "close")
+      result.resume()
+      await once(result, "end")
+    } finally {
+      upload.destroy()
+    }
+  })
+
+  await t.test("client disconnect stops PDF publication before the database insert", async t => {
+    const controller = new AbortController()
+    const started = Promise.withResolvers()
+    const finish = Promise.withResolvers()
+    const cleaned = Promise.withResolvers()
+    t.mock.method(adapters["./cloudinary"], "uploadPdf", async () => {
+      started.resolve()
+      await finish.promise
+    })
+    t.mock.method(adapters["./cloudinary"], "deletePdf", async () => cleaned.resolve())
+    const db = t.mock.method(adapters["./db"], "query", async () => ({ rows: [] }))
+    const closed = once(server, "request").then(([, res]) => once(res, "close"))
+    const publishing = assert.rejects(publish(randomUUID(), controller.signal), { name: "AbortError" })
+    try {
+      await started.promise
+      controller.abort()
+      await Promise.all([publishing, closed])
+    } finally {
+      finish.resolve()
+    }
+    await cleaned.promise
+    assert.equal(db.mock.calls.some(call => call.arguments[0].includes("INSERT INTO notices")), false)
+  })
+
+  await t.test("keyed insert rejection cleans only the failed attempt's asset", async t => {
+    const remove = t.mock.method(adapters["./cloudinary"], "deletePdf", async () => {})
+    const upload = t.mock.method(adapters["./cloudinary"], "uploadPdf", async () => {})
+    t.mock.method(console, "error", () => {})
+    t.mock.method(adapters["./db"], "query", async sql => {
+      if (sql.includes("INSERT INTO notices")) throw Object.assign(new Error("fixture"), { code: "23514" })
+      return { rows: [] }
+    })
+    assert.equal((await publish(randomUUID())).status, 503)
+    assert.equal(remove.mock.callCount(), 1)
+    assert.equal(remove.mock.calls[0].arguments[0], upload.mock.calls[0].arguments[1])
+  })
+
+  await t.test("a competing PDF publish replays the winning row and leaves its asset intact", async t => {
+    const winner = `sap-college/notices/${randomUUID()}.pdf`
+    const remove = t.mock.method(adapters["./cloudinary"], "deletePdf", async () => {})
+    const upload = t.mock.method(adapters["./cloudinary"], "uploadPdf", async () => {})
+    t.mock.method(console, "error", () => {})
+    let published
+    t.mock.method(adapters["./db"], "query", async (sql, [id]) => {
+      if (sql.includes("INSERT INTO notices")) {
+        published = { id, pdf_key: winner, original_filename: "fixture.pdf" }
+        throw Object.assign(new Error("fixture"), { code: "23505" })
+      }
+      return { rows: published ? [published] : [] }
+    })
+    const result = await publish(randomUUID())
+    assert.equal(result.status, 200)
+    assert.equal((await result.json()).filename, winner.split("/").at(-1))
+    assert.equal(remove.mock.callCount(), 1)
+    assert.equal(remove.mock.calls[0].arguments[0], upload.mock.calls[0].arguments[1])
+    assert.notEqual(remove.mock.calls[0].arguments[0], winner)
+  })
+
+  await t.test("notice upload and public downloads preserve filenames and PDF bytes", async (t) => {
+    const pdf = readFileSync(path.join(__dirname, "uploads", "e8622978-8745-4aea-9031-218dfa4b58fa-smlds_pr_front_page_2026_27.pdf"))
+    const db = adapters["./db"]
+    const media = adapters["./cloudinary"]
+    const stored = []
+    t.mock.method(db, "query", async (sql, params) => {
+      if (sql.includes("INSERT INTO notices")) {
+        const [id, title, category, content, important, pdf_key, created_at, original_filename] = params
+        stored.push({ id, title, category, content, important, pdf_key, created_at, original_filename })
+        return { rows: [] }
+      }
+      if (sql.includes("WHERE pdf_key IN")) {
+        return { rows: params.map(key => stored.find(row => row.pdf_key === key)).filter(Boolean).slice(0, 1) }
+      }
+      return { rows: params ? stored.filter(row => row.id === params[0]) : stored }
+    })
+    const upload = t.mock.method(media, "uploadPdf", async (bytes, key) => {
+      assert.deepEqual(bytes, pdf)
+      assert.match(key, /^sap-college\/notices\/[\da-f-]{36}\.pdf$/)
+    })
+    let upstreamStatus = 200
+    let upstreamBytes = pdf
+    let pauseUpstream
+    let reachedPause
+    const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+      assert.match(url, /^https:\/\/media\.example\/raw\/sap-college\/notices\//)
+      assert.equal(options.redirect, "error")
+      let offset = 0
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          if (offset >= 64 * 1024 && pauseUpstream) {
+            reachedPause.resolve()
+            await pauseUpstream
+          }
+          if (offset === upstreamBytes.length) return controller.close()
+          const end = Math.min(offset + (offset === 0 ? 3 : 64 * 1024), upstreamBytes.length)
+          controller.enqueue(upstreamBytes.subarray(offset, end))
+          offset = end
+        },
+      }), { status: upstreamStatus, headers: { "Content-Type": "application/octet-stream" } })
+    })
+
+    const names = ["Semester_5_Exam_TimeTable_2026.pdf", "Exam final.v2.pdf", "परीक्षा 안내 😀.PDF"]
+    for (const name of names) {
+      const body = new FormData()
+      body.set("title", "Exam notice")
+      body.set("category", "Examination")
+      body.set("pdf", new Blob([pdf], { type: "application/pdf" }), name)
+      const created = await request("/notices", { method: "POST", headers: { authorization }, body })
+      assert.equal(created.status, 201)
+      const notice = await created.json()
+      assert.equal(notice.originalName, name)
+      assert.notEqual(notice.filename, name)
+      assert.equal(notice.filename, `${notice.id}.pdf`)
+      assert.equal(stored.at(-1).pdf_key, upload.mock.calls.at(-1).arguments[1])
+      assert.equal(stored.at(-1).original_filename, name)
+      assert.equal((await (await request(`/notices/${notice.id}`)).json()).originalName, name)
+      const download = await request(`/uploads/${notice.filename}`)
+      assert.equal(download.status, 200)
+      assert.equal(upstream.mock.calls.at(-1).arguments[0], `https://media.example/raw/${stored.at(-1).pdf_key}`)
+      assert.equal(download.headers.get("content-type"), "application/pdf")
+      assert.equal(download.headers.get("content-length"), String(pdf.length))
+      const disposition = download.headers.get("content-disposition")
+      assert.match(disposition, /^attachment; filename="[ -~]+"; filename\*=UTF-8''/)
+      assert.equal(decodeURIComponent(disposition.split("UTF-8''")[1]), name)
+      if (/^[\x20-\x7e]+$/.test(name)) assert.ok(disposition.startsWith(`attachment; filename="${name}";`))
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()), pdf)
+    }
+    assert.equal(upload.mock.callCount(), names.length)
+    assert.deepEqual((await (await request("/notices")).json()).map(row => row.originalName), names)
+
+    stored.push({ pdf_key: "sap-college/notices/legacy-key", original_filename: null })
+    assert.equal((await request("/uploads/legacy-key")).status, 200)
+    const legacy = await request("/uploads/legacy-key.pdf")
+    assert.equal(legacy.status, 200)
+    assert.match(legacy.headers.get("content-disposition"), /filename="notice\.pdf"/)
+    assert.deepEqual(Buffer.from(await legacy.arrayBuffer()), pdf)
+    assert.equal(upstream.mock.calls.at(-1).arguments[0], "https://media.example/raw/sap-college/notices/legacy-key")
+    assert.equal((await request("/uploads/missing-row")).status, 404)
+    assert.equal((await request("/uploads/..%2Flegacy-key")).status, 400)
+    upstreamStatus = 404
+    assert.equal((await request("/uploads/legacy-key")).status, 404)
+    upstreamStatus = 200
+    upstreamBytes = Buffer.from("<html>upstream error</html>")
+    const invalid = await request("/uploads/legacy-key")
+    assert.equal(invalid.status, 502)
+    assert.equal(invalid.headers.get("content-disposition"), null)
+    const end = pdf.lastIndexOf("%%EOF")
+    upstreamBytes = Buffer.concat([pdf.subarray(0, end), Buffer.alloc(19 * 1024 * 1024, 0x20), pdf.subarray(end)])
+    const { promise, resolve } = Promise.withResolvers()
+    pauseUpstream = promise
+    reachedPause = Promise.withResolvers()
+    let headersReceived = false
+    const pending = request("/uploads/legacy-key", { signal: AbortSignal.timeout(5000) }).then(response => {
+      headersReceived = true
+      return response
+    })
+    try {
+      await reachedPause.promise
+      await new Promise(setImmediate)
+      assert.equal(headersReceived, false)
+    } finally {
+      resolve()
+    }
+    const large = await pending
+    assert.equal(large.status, 200)
+    assert.deepEqual(Buffer.from(await large.arrayBuffer()), upstreamBytes)
+  })
+
+  await t.test("download deadline aborts a stalled upstream before sending attachment headers", async t => {
+    t.mock.method(adapters["./db"], "query", async () => ({
+      rows: [{ pdf_key: "sap-college/notices/stalled.pdf", original_filename: "stalled.pdf" }],
+    }))
+    const canceled = Promise.withResolvers()
+    t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from("%PDF-1.7\n")) },
+      cancel() { canceled.resolve() },
+    })))
+    const result = await request("/uploads/stalled.pdf")
+    assert.equal(result.status, 504)
+    assert.equal(result.headers.get("content-disposition"), null)
+    await canceled.promise
+  })
+
+  await t.test("client disconnect cancels the upstream PDF download", async t => {
+    t.mock.method(adapters["./db"], "query", async () => ({
+      rows: [{ pdf_key: "sap-college/notices/closed", original_filename: null }],
+    }))
+    const started = Promise.withResolvers()
+    const canceled = Promise.withResolvers()
+    t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+      pull() { started.resolve() },
+      cancel() { canceled.resolve() },
+    })))
+    const controller = new AbortController()
+    const downloading = assert.rejects(request("/uploads/closed", { signal: controller.signal }), { name: "AbortError" })
+    await started.promise
+    controller.abort()
+    await Promise.all([downloading, canceled.promise])
+  })
+
+  await t.test("download rejects declared and streamed oversize, short bodies and interrupted streams", async t => {
+    t.mock.method(adapters["./db"], "query", async () => ({
+      rows: [{ pdf_key: "sap-college/notices/limited.pdf", original_filename: "limited.pdf" }],
+    }))
+    const bytes = Buffer.from("%PDF-1.7\n%%EOF\n")
+    const responses = [
+      new Response(bytes, { headers: { "Content-Length": String(20 * 1024 * 1024 + 1) } }),
+      new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(Buffer.alloc(20 * 1024 * 1024))
+          controller.enqueue(bytes)
+          controller.close()
+        },
+      })),
+      new Response(bytes, { headers: { "Content-Length": String(bytes.length + 1) } }),
+      new Response("%PDF-1.7\npartial body"),
+      new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes)
+          controller.error(new Error("fixture stream failure"))
+        },
+      })),
+    ]
+    t.mock.method(globalThis, "fetch", async () => responses.shift())
+    for (let i = 0; i < 5; i++) {
+      const invalid = await request("/uploads/limited.pdf")
+      assert.equal(invalid.status, 502)
+      assert.equal(invalid.headers.get("content-disposition"), null)
+    }
+  })
+
   await t.test("invalid and valid enquiries share one limit under concurrency", async () => {
     assert.equal((await post("/enquiries", "{")).status, 400)
     assert.equal((await post("/enquiries", {})).status, 400)
@@ -274,7 +698,7 @@ test("HTTP API security and compatibility with isolated adapters", async (t) => 
   for (const asset of [
     {
       resource: "notices", keyColumn: "pdf_key", upload: "uploadPdf", remove: "deletePdf",
-      field: "pdf", type: "application/pdf", bytes: "%PDF-1.7\n",
+      field: "pdf", type: "application/pdf", bytes: "%PDF-1.7\n%%EOF\n",
       noun: "notice", missing: "Notice not found.",
     },
     {

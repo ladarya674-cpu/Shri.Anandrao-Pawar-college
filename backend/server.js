@@ -18,6 +18,7 @@ const { createRateLimiter } = require("./rate-limit")
 const { v4: uuidv4 } = require("uuid")
 
 const { query } = require("./db")
+const { sanitizePdfFilename, hasPdfFraming, sendNoticePdf } = require("./notice-pdf")
 const {
   uploadImage,
   uploadPdf,
@@ -61,6 +62,42 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD
 const SESSION_SECRET = process.env.ADMIN_SESSION_SECRET
 const SESSION_DURATION_MS = 8 * 60 * 60 * 1000
 const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN
+const frontendOrigins = new Set((FRONTEND_ORIGIN || "").split(",").map(origin => origin.trim()).filter(Boolean))
+const uploadDeadlineMs = pdfSetting("PDF_UPLOAD_TIMEOUT_MS", 120_000, 600_000)
+const downloadDeadlineMs = pdfSetting("PDF_DOWNLOAD_TIMEOUT_MS", 45_000, 600_000)
+const downloadMaxBytes = pdfSetting("PDF_DOWNLOAD_MAX_BYTES", 20 * 1024 * 1024, 64 * 1024 * 1024)
+const uploadLimit = 2
+const downloadLimit = 2
+let activeNoticeUploads = 0
+let activeNoticeDownloads = 0
+const publishingNotices = new Set()
+
+function pdfSetting(name, fallback, maximum) {
+  const value = process.env[name]
+  if (value === undefined) return fallback
+  const number = Number(value)
+  if (!Number.isSafeInteger(number) || number < 1 || number > maximum) {
+    throw new Error(`Invalid ${name} setting.`)
+  }
+  return number
+}
+
+function disallowedOrigin(req) {
+  const origin = req.get("origin")
+  return origin !== undefined && !frontendOrigins.has(origin)
+}
+
+for (const origin of frontendOrigins) {
+  let parsed
+  try {
+    parsed = new URL(origin)
+  } catch {
+    throw new Error("FRONTEND_ORIGIN must contain exact HTTP or HTTPS origins.")
+  }
+  if (parsed.origin !== origin || !["https:", "http:"].includes(parsed.protocol)) {
+    throw new Error("FRONTEND_ORIGIN must contain exact HTTP or HTTPS origins.")
+  }
+}
 
 const DATABASE_URL = process.env.DATABASE_URL
 const CLOUDINARY_CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME
@@ -71,7 +108,7 @@ if (
   !ADMIN_USERNAME ||
   !ADMIN_PASSWORD ||
   !SESSION_SECRET ||
-  !FRONTEND_ORIGIN ||
+  !frontendOrigins.size ||
   !DATABASE_URL ||
   !CLOUDINARY_CLOUD_NAME ||
   !CLOUDINARY_API_KEY ||
@@ -127,9 +164,22 @@ app.use((_req, res, next) => {
   next()
 })
 
-app.use(cors({ origin: FRONTEND_ORIGIN }))
+app.use("/api", (req, res, next) => {
+  res.vary("Origin")
+  if (req.method === "OPTIONS" && disallowedOrigin(req)) {
+    return res.status(403).json({ error: "Origin is not allowed." })
+  }
+  next()
+})
+app.use(cors({
+  origin: (origin, callback) => callback(null, frontendOrigins.has(origin)),
+  allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key"],
+}))
 
-app.post("/api/admin/login", loginLimiter.count)
+app.post("/api/admin/login", (req, res, next) => {
+  if (disallowedOrigin(req)) return res.status(403).json({ error: "Origin is not allowed." })
+  next()
+}, loginLimiter.count)
 app.post("/api/enquiries", enquiryLimiter.count)
 
 app.use(express.json({ limit: "100kb" }))
@@ -143,13 +193,32 @@ app.get("/api/uploads/gallery/:filename", (req, res) => {
   const publicId = `sap-college/gallery/${filename.split(".")[0]}`
   res.redirect(getCloudinaryUrl(publicId, "image"))
 })
-app.get("/api/uploads/:filename", (req, res) => {
+app.get("/api/uploads/:filename", async (req, res) => {
   const { filename } = req.params
-  if (!/^[a-zA-Z0-9._-]+$/.test(filename)) {
+  if (!/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(filename)) {
     return res.status(400).json({ error: "Invalid filename format." })
   }
-  const publicId = `sap-college/notices/${filename.split(".")[0]}`
-  res.redirect(getCloudinaryUrl(publicId, "raw"))
+  const exactKey = `sap-college/notices/${filename}`
+  const legacyKey = `sap-college/notices/${filename.replace(/\.pdf$/i, "")}`
+  if (activeNoticeDownloads >= downloadLimit) {
+    return res.set("Retry-After", "5").status(503).json({ error: "PDF downloads are busy. Try again shortly." })
+  }
+  activeNoticeDownloads++
+  try {
+    await sendNoticePdf(req, res, async () => {
+      const { rows: [notice] } = await query(
+        `SELECT pdf_key, original_filename FROM notices
+         WHERE pdf_key IN ($1, $2) ORDER BY (pdf_key = $1) DESC LIMIT 1`,
+        [exactKey, legacyKey],
+      )
+      return notice && {
+        url: getCloudinaryUrl(notice.pdf_key, "raw"),
+        filename: notice.original_filename || "notice.pdf",
+      }
+    }, { timeoutMs: downloadDeadlineMs, maxBytes: downloadMaxBytes })
+  } finally {
+    activeNoticeDownloads--
+  }
 })
 
 // ─── Multer — PDF Upload Config ───────────────────────────────────────────────
@@ -158,6 +227,7 @@ class UploadTypeError extends Error {}
 
 const upload = multer({
   storage: multer.memoryStorage(),
+  defParamCharset: "utf8",
   fileFilter: (_req, file, cb) => {
     if (file.mimetype === "application/pdf") {
       cb(null, true)
@@ -165,8 +235,30 @@ const upload = multer({
       cb(new UploadTypeError("Only PDF files are allowed."), false)
     }
   },
-  limits: { fileSize: 20 * 1024 * 1024, fields: 8, files: 1 }, // 20 MB max
+  limits: { fileSize: 20 * 1024 * 1024, fieldSize: 64 * 1024, fields: 8, files: 1 },
 })
+const parseNotice = upload.single("pdf")
+
+function noticeIdForRetry(key, admin, fields, pdf) {
+  const bytes = crypto.createHash("sha256").update(JSON.stringify([key, admin, fields])).update(pdf).digest()
+  // Keep the UUID shape accepted by the existing notice routes.
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = bytes.subarray(0, 16).toString("hex")
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-")
+}
+
+async function findPublishedNotice(id) {
+  const { rows: [row] } = await query(
+    "SELECT id, title, category, important, content, pdf_key, original_filename, created_at FROM notices WHERE id = $1",
+    [id],
+  )
+  return row && {
+    id: row.id, title: row.title, category: row.category, important: row.important,
+    content: row.content || "", filename: row.pdf_key?.replace("sap-college/notices/", "") || null,
+    originalName: row.original_filename, uploadedAt: row.created_at,
+  }
+}
 
 // ─── Multer — Gallery Upload Config ───────────────────────────────────────────
 
@@ -214,6 +306,9 @@ function createAdminToken() {
 
 function requireAdmin(req, res, next) {
   res.setHeader("Cache-Control", "no-store")
+  if (disallowedOrigin(req)) {
+    return res.status(403).json({ error: "Origin is not allowed." })
+  }
 
   const authorization = req.get("authorization") || ""
 
@@ -300,6 +395,7 @@ app.get("/api/notices", async (_req, res) => {
       filename: r.pdf_key
         ? r.pdf_key.replace("sap-college/notices/", "")
         : null,
+      originalName: r.original_filename ?? null,
       uploadedAt: r.created_at,
     }))
     res.json(notices)
@@ -323,10 +419,35 @@ app.get("/api/notices", async (_req, res) => {
 app.post(
   "/api/notices",
   requireAdmin,
-  upload.single("pdf"),
-  async (req, res) => {
+  async (req, res, next) => {
+    const key = req.get("idempotency-key")
+    if (key !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) {
+      return res.status(400).json({ error: "Invalid upload retry key." })
+    }
+    if (activeNoticeUploads >= uploadLimit) {
+      return res.set("Retry-After", "5").status(503).json({ error: "Notice uploads are busy. Try again shortly." })
+    }
+    activeNoticeUploads++
+    let parsed = false
+    let publishingId
+    let pdfKey = null
+    let interrupted = false
+    const disconnect = () => { interrupted = true }
+    res.once("close", disconnect)
+    const timer = setTimeout(() => {
+      if (interrupted || res.writableEnded) return
+      interrupted = true
+      if (!req.complete) res.set("Connection", "close")
+      res.status(504).json({ error: key
+        ? "Publishing timed out. Retry the same draft to confirm the result."
+        : "Publishing timed out. Refresh notices before submitting again." })
+    }, uploadDeadlineMs)
+
     try {
-      const { title, category, important, content } = req.body
+      await new Promise((resolve, reject) => parseNotice(req, res, error => error ? reject(error) : resolve()))
+      if (interrupted) return
+      parsed = true
+      const { title, category, important, content } = req.body ?? {}
 
       if (!title || typeof title !== "string" || !title.trim()) {
         return res.status(400).json({ error: "Title is required." })
@@ -351,31 +472,51 @@ app.post(
         return res.status(400).json({ error: "Content is too long." })
       }
 
-      const id = uuidv4()
-      let pdfKey = null
+      let id = uuidv4()
+      let originalName = null
+      const isImportant = important === "true" || important === true
+      const fields = { title: title.trim(), category: category.trim(), important: isImportant, content: content?.trim() || "" }
 
       if (req.file) {
-        const { buffer } = req.file
+        const { buffer, originalname } = req.file
         delete req.file.buffer
-        if (!/^%PDF-[12]\.[0-9][\r\n]/.test(buffer.toString("latin1", 0, 9))) {
+        if (!hasPdfFraming(buffer)) {
           return res
             .status(400)
-            .json({ error: "Uploaded file is not a valid PDF." })
+            .json({ error: "Uploaded file is not a complete PDF." })
         }
 
-        // Use UUID as public_id for Cloudinary
-        pdfKey = `sap-college/notices/${id}`
+        originalName = sanitizePdfFilename(originalname)
+        if (key) {
+          id = noticeIdForRetry(key.toLowerCase(), req.admin, { ...fields, originalName }, buffer)
+          if (publishingNotices.has(id)) {
+            return res.set("Retry-After", "5").status(409).json({ error: "This draft is still publishing. Retry the same draft shortly." })
+          }
+          publishingNotices.add(id)
+          publishingId = id
+          const published = await findPublishedNotice(id)
+          if (interrupted) return
+          if (published) return res.json(published)
+        }
+
+        // Each keyed attempt owns its asset until its database insert succeeds.
+        pdfKey = `sap-college/notices/${key ? uuidv4() : id}.pdf`
         await uploadPdf(buffer, pdfKey)
+        if (interrupted) {
+          await cleanupAsset(deletePdf, pdfKey, "upload interrupted before insert")
+          return
+        }
+      } else if (key) {
+        return res.status(400).json({ error: "Upload retry keys require a PDF." })
       }
 
       const now = new Date().toISOString()
-      const isImportant = important === "true" || important === true
 
       try {
         await query(
           `
-        INSERT INTO notices (id, title, category, content, important, pdf_key, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        INSERT INTO notices (id, title, category, content, important, pdf_key, created_at, original_filename)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       `,
           [
             id,
@@ -385,28 +526,49 @@ app.post(
             isImportant,
             pdfKey,
             now,
+            originalName,
           ],
         )
       } catch (error) {
         console.error("Database insert error", { operation: "create notice" })
+        if (key && error?.code === "23505") {
+          const published = await findPublishedNotice(id)
+          if (published) {
+            if (published.filename && pdfKey !== `sap-college/notices/${published.filename}`) {
+              await cleanupAsset(deletePdf, pdfKey, "duplicate notice attempt")
+            }
+            if (!interrupted) return res.json(published)
+            return
+          }
+        }
         await cleanupAfterInsertFailure(error, deletePdf, pdfKey)
+        if (interrupted) return
+        if (key) return res.status(503).json({ error: "Publishing could not be confirmed. Retry the same draft." })
         return res.status(500).json({ error: "Failed to create notice." })
       }
 
+      if (interrupted) return
       const notice = {
         id,
-        title: title.trim(),
-        category: category.trim(),
-        important: isImportant,
-        content: content ? content.trim() : "",
+        ...fields,
         filename: pdfKey ? pdfKey.replace("sap-college/notices/", "") : null,
+        originalName,
         uploadedAt: now,
       }
 
       res.status(201).json(notice)
-    } catch {
+    } catch (error) {
+      if (pdfKey) console.error("Cloudinary cleanup pending", { operation: "upload outcome uncertain", key: pdfKey })
+      if (interrupted) return
+      if (!parsed) return next(error)
       console.error("Error creating notice")
+      if (key) return res.status(503).json({ error: "Publishing could not be confirmed. Retry the same draft." })
       res.status(500).json({ error: "Failed to create notice." })
+    } finally {
+      clearTimeout(timer)
+      res.off("close", disconnect)
+      if (publishingId) publishingNotices.delete(publishingId)
+      activeNoticeUploads--
     }
   },
 )
@@ -472,6 +634,7 @@ app.get("/api/notices/:id", async (req, res) => {
       filename: r.pdf_key
         ? r.pdf_key.replace("sap-college/notices/", "")
         : null,
+      originalName: r.original_filename ?? null,
       uploadedAt: r.created_at,
     })
   } catch {
@@ -849,7 +1012,7 @@ app.use((err, _req, res, _next) => {
       }
       return res
         .status(400)
-        .json({ error: "File too large. Maximum size is 20 MB." })
+        .json({ error: "File too large. Maximum size is 20 MiB." })
     }
   }
 

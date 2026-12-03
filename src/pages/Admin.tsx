@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react"
 
 import { Link } from "react-router"
+import { isValidExportTimestamp } from "./enquiryTimestamp"
+import { noticePdfUrl, pdfApiUrl } from "./pdfApi"
 
 const ADMIN_SESSION_KEY = "sap-college-admin-session"
 
@@ -57,6 +59,34 @@ interface Enquiry {
   submittedAt: string
 
   read: boolean
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function hasText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
+
+function isMutationSuccess(value: unknown) {
+  return isRecord(value) && value.success === true
+}
+
+async function validateMutation(
+  response: Response,
+  statuses: readonly number[],
+  matches: (value: unknown) => boolean,
+  failure: string,
+  invalidResponse = `${failure} The server returned an unexpected response.`,
+) {
+  const mediaType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase()
+  const isJson = mediaType === "application/json" || mediaType?.endsWith("+json")
+  const payload: unknown = isJson ? await response.json().catch(() => null) : null
+  if (!response.ok) {
+    throw new Error(isRecord(payload) && hasText(payload.error) ? payload.error : failure)
+  }
+  if (!statuses.includes(response.status) || !matches(payload)) throw new Error(invalidResponse)
 }
 
 function formatDateTime(iso: string) {
@@ -119,6 +149,8 @@ export default function Admin() {
   const [showAddForm, setShowAddForm] = useState(false)
 
   const [submitting, setSubmitting] = useState(false)
+  const pendingMutations = useRef(new Map<string, AbortSignal>())
+  const pdfDraft = useRef<{ file: File; fields: string; key: string } | null>(null)
 
   const [form, setForm] = useState({
     title: "",
@@ -137,16 +169,117 @@ export default function Admin() {
 
   const [enquiries, setEnquiries] = useState<Enquiry[]>([])
 
-  const [enquiriesLoading, setEnquiriesLoading] = useState(false)
+  const [enquiriesLoading, setEnquiriesLoading] = useState(true)
 
   const [enquiriesError, setEnquiriesError] = useState("")
+  const [markReadError, setMarkReadError] = useState("")
+  const [deleteEnquiryError, setDeleteEnquiryError] = useState("")
+  const enquiriesRequest = useRef<AbortController | null>(null)
+  const noticesRequest = useRef<AbortController | null>(null)
+  const galleryRequest = useRef<AbortController | null>(null)
+  const adminRequests = useRef<AbortController | null>(null)
+  const loginRequest = useRef<AbortController | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [exportMessage, setExportMessage] = useState("")
+  const exportRequest = useRef<AbortController | null>(null)
+
+  const isCurrentSession = (token: string, signal: AbortSignal) =>
+    !signal.aborted && sessionStorage.getItem(ADMIN_TOKEN_KEY) === token
+
+  const expireSession = (token: string, signal: AbortSignal) => {
+    if (!isCurrentSession(token, signal)) return
+    handleLogout()
+    setLoginError("Your admin session has expired. Please sign in again.")
+  }
+
+  const cancelAdminRequests = () => {
+    for (const request of [
+      enquiriesRequest, noticesRequest, galleryRequest, exportRequest, adminRequests, loginRequest,
+    ]) {
+      request.current?.abort()
+      request.current = null
+    }
+    pendingMutations.current.clear()
+  }
+
+  const getAdminSignal = (token: string) => {
+    if (sessionStorage.getItem(ADMIN_TOKEN_KEY) !== token) return
+    return (adminRequests.current ??= new AbortController()).signal
+  }
+
+  const beginMutation = (key: string, signal: AbortSignal, confirmation?: string) => {
+    if (pendingMutations.current.has(key) || (confirmation && !confirm(confirmation))) return
+    pendingMutations.current.set(key, signal)
+    return () => {
+      if (pendingMutations.current.get(key) === signal) pendingMutations.current.delete(key)
+    }
+  }
+
+  const exportEnquiries = async () => {
+    const token = adminToken
+    if (!token || exportRequest.current) return
+    const request = new AbortController()
+    exportRequest.current = request
+    setExporting(true)
+    setExportMessage("")
+    try {
+      const response = await adminFetch(token, "/api/enquiries", { cache: "no-store", signal: request.signal })
+      if (!isCurrentSession(token, request.signal)) return
+      if (!response.ok) throw new Error(`Could not fetch enquiries (HTTP ${response.status}).`)
+      const records: unknown = await response.json().catch(() => null)
+      if (!isCurrentSession(token, request.signal)) return
+      if (!Array.isArray(records) || !records.every(row =>
+        row && ["name", "email", "phone", "subject", "message", "submittedAt"].every(key => typeof row[key] === "string") &&
+        typeof row.read === "boolean" &&
+        isValidExportTimestamp(row.submittedAt)
+      )) throw new Error("The server returned invalid enquiry data.")
+      if (!records.length) {
+        setExportMessage("No enquiries to export.")
+        return
+      }
+      const XLSX = await import("xlsx")
+      if (!isCurrentSession(token, request.signal)) return
+      const indiaClock = new Intl.DateTimeFormat("sv-SE", {
+        timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+      })
+      const rows = records.map(row => {
+        const parts = Object.fromEntries(indiaClock.formatToParts(new Date(row.submittedAt)).map(p => [p.type, p.value]))
+        const wallTime = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second)
+        const dateCell = { t: "n", v: (wallTime - Date.UTC(1899, 11, 30)) / 86400000, z: "dd mmm yyyy hh:mm" }
+        return [...[row.name, row.email, row.phone, row.subject, row.message].map(v => ({ t: "s", v })),
+          dateCell, row.read ? "Read" : "Unread"]
+      })
+      const sheet = XLSX.utils.aoa_to_sheet([
+        ["Student Name", "Email", "Phone", "Subject", "Message", "Submitted At (IST)", "Status"], ...rows,
+      ])
+      sheet["!cols"] = [24, 32, 16, 30, 60, 24, 12].map(wch => ({ wch }))
+      const book = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(book, sheet, "Student Enquiries")
+      const today = indiaClock.format(new Date()).slice(0, 10)
+      if (isCurrentSession(token, request.signal)) {
+        XLSX.writeFileXLSX(book, `Student_Enquiries_${today}.xlsx`)
+      }
+    } catch (error) {
+      if (isCurrentSession(token, request.signal)) {
+        setExportMessage(error instanceof Error ? `Export failed. ${error.message}` : "Export failed. Please try again.")
+      }
+    } finally {
+      if (exportRequest.current === request) {
+        exportRequest.current = null
+        if (isCurrentSession(token, request.signal)) setExporting(false)
+      }
+    }
+  }
 
   const [expandedEnquiry, setExpandedEnquiry] = useState<string | null>(null)
 
-  const adminFetch = (input: RequestInfo | URL, init: RequestInit = {}) => {
+  const adminFetch = async (token: string, input: RequestInfo | URL, init: RequestInit & { signal: AbortSignal }) => {
     const headers = new Headers(init.headers)
-    if (adminToken) headers.set("Authorization", `Bearer ${adminToken}`)
-    return fetch(input, { ...init, headers })
+    headers.set("Authorization", `Bearer ${token}`)
+    const response = await fetch(input, { ...init, headers })
+    if (response.status === 401) expireSession(token, init.signal)
+    return response
   }
 
   // ── Gallery state ───────────────────────────────────────────────────────────
@@ -163,60 +296,102 @@ export default function Admin() {
   // ── Data fetchers ───────────────────────────────────────────────────────────
 
   const fetchNotices = async () => {
+    const token = adminToken
+    if (!token || sessionStorage.getItem(ADMIN_TOKEN_KEY) !== token) return
+    noticesRequest.current?.abort()
+    const request = new AbortController()
+    noticesRequest.current = request
+    const { signal } = request
     setNoticesLoading(true)
     setNoticesError("")
 
     try {
-      const res = await adminFetch("/api/notices")
-
-      if (res.status === 401)
-        throw new Error("Your admin session has expired. Please sign in again.")
+      const res = await adminFetch(token, "/api/notices", { signal })
+      if (!isCurrentSession(token, signal)) return
 
       if (!res.ok) throw new Error("Server error: " + res.status)
 
-      setNotices(await res.json())
+      const notices = await res.json()
+      if (isCurrentSession(token, signal)) setNotices(notices)
     } catch {
+      if (!isCurrentSession(token, signal)) return
       setNoticesError(
         "Could not connect to backend. Make sure the server is running:\n  node backend/server.js",
       )
     } finally {
-      setNoticesLoading(false)
+      if (noticesRequest.current === request) {
+        noticesRequest.current = null
+        if (isCurrentSession(token, signal)) setNoticesLoading(false)
+      }
     }
   }
 
   const fetchEnquiries = async () => {
+    const token = adminToken
+    if (!token) return
+    enquiriesRequest.current?.abort()
+    const request = new AbortController()
+    enquiriesRequest.current = request
     setEnquiriesLoading(true)
     setEnquiriesError("")
+    setMarkReadError("")
+    setDeleteEnquiryError("")
 
     try {
-      const res = await adminFetch("/api/enquiries")
+      const res = await adminFetch(token, "/api/enquiries", { signal: request.signal })
+      if (!isCurrentSession(token, request.signal)) return
 
-      if (res.status === 401)
-        throw new Error("Your admin session has expired. Please sign in again.")
+      if (!res.ok) {
+        setEnquiriesError(`Could not load enquiries (HTTP ${res.status}).`)
+        return
+      }
 
-      if (!res.ok) throw new Error("Server error: " + res.status)
+      const data: unknown = await res.json().catch(() => null)
+      if (!isCurrentSession(token, request.signal)) return
 
-      setEnquiries(await res.json())
+      if (!Array.isArray(data) || !data.every(row =>
+        row && ["id", "name", "email", "phone", "subject", "message", "submittedAt"]
+          .every(key => typeof row[key] === "string") &&
+        typeof row.read === "boolean" && Number.isFinite(Date.parse(row.submittedAt))
+      )) {
+        setEnquiriesError("The server returned invalid enquiry data.")
+        return
+      }
+      setEnquiries(data)
     } catch {
-      setEnquiriesError(
-        "Could not load enquiries. Make sure the backend is running.",
-      )
+      if (isCurrentSession(token, request.signal)) {
+        setEnquiriesError("Could not reach the server to load enquiries.")
+      }
     } finally {
-      setEnquiriesLoading(false)
+      if (enquiriesRequest.current === request) {
+        enquiriesRequest.current = null
+        if (isCurrentSession(token, request.signal)) setEnquiriesLoading(false)
+      }
     }
   }
 
   const fetchGallery = async () => {
+    const token = adminToken
+    if (!token || sessionStorage.getItem(ADMIN_TOKEN_KEY) !== token) return
+    galleryRequest.current?.abort()
+    const request = new AbortController()
+    galleryRequest.current = request
+    const { signal } = request
     setGalleryLoading(true)
     setGalleryError("")
     try {
-      const res = await fetch("/api/gallery")
+      const res = await fetch("/api/gallery", { signal })
+      if (!isCurrentSession(token, signal)) return
       if (!res.ok) throw new Error("Server error: " + res.status)
-      setGallery(await res.json())
+      const gallery = await res.json()
+      if (isCurrentSession(token, signal)) setGallery(gallery)
     } catch {
-      setGalleryError("Could not load gallery.")
+      if (isCurrentSession(token, signal)) setGalleryError("Could not load gallery.")
     } finally {
-      setGalleryLoading(false)
+      if (galleryRequest.current === request) {
+        galleryRequest.current = null
+        if (isCurrentSession(token, signal)) setGalleryLoading(false)
+      }
     }
   }
 
@@ -226,12 +401,19 @@ export default function Admin() {
       fetchEnquiries()
       fetchGallery()
     }
+    return cancelAdminRequests
   }, [loggedIn])
 
   // ── Login ───────────────────────────────────────────────────────────────────
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (sessionStorage.getItem(ADMIN_TOKEN_KEY)) return
+    loginRequest.current?.abort()
+    const request = new AbortController()
+    loginRequest.current = request
+    const canCompleteLogin = () =>
+      !request.signal.aborted && !sessionStorage.getItem(ADMIN_TOKEN_KEY)
 
     setLoginSubmitting(true)
 
@@ -240,6 +422,7 @@ export default function Admin() {
     try {
       const res = await fetch("/api/admin/login", {
         method: "POST",
+        signal: request.signal,
 
         headers: { "Content-Type": "application/json" },
 
@@ -247,9 +430,14 @@ export default function Admin() {
       })
 
       const data = await res.json()
+      if (!canCompleteLogin()) return
 
       if (!res.ok)
         throw new Error(data.error || "Invalid username or password.")
+
+      if (typeof data?.token !== "string" || !data.token.trim()) {
+        throw new Error("The server returned an invalid sign-in response. Please try again.")
+      }
 
       sessionStorage.setItem(ADMIN_TOKEN_KEY, data.token)
 
@@ -257,17 +445,32 @@ export default function Admin() {
 
       setAdminToken(data.token)
     } catch (error: unknown) {
+      if (!canCompleteLogin()) return
       setLoginError(
         error instanceof Error
           ? error.message
           : "Unable to sign in. Please try again.",
       )
     } finally {
-      setLoginSubmitting(false)
+      if (loginRequest.current === request) {
+        loginRequest.current = null
+        if (!request.signal.aborted) setLoginSubmitting(false)
+      }
     }
   }
 
   const handleLogout = () => {
+    cancelAdminRequests()
+    setSubmitting(false)
+    setGallerySubmitting(false)
+    setExporting(false)
+    setExportMessage("")
+    setMarkReadError("")
+    setDeleteEnquiryError("")
+    setEnquiries([])
+    setExpandedEnquiry(null)
+    setEnquiriesLoading(true)
+    setEnquiriesError("")
     sessionStorage.removeItem(ADMIN_SESSION_KEY)
 
     sessionStorage.removeItem(ADMIN_TOKEN_KEY)
@@ -291,7 +494,7 @@ export default function Admin() {
       }
 
       if (file.size > 20 * 1024 * 1024) {
-        setPdfError("File too large. Max 20 MB.")
+        setPdfError("File too large. Max 20 MiB.")
         setPdfFile(null)
         e.target.value = ""
         return
@@ -306,7 +509,11 @@ export default function Admin() {
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (!form.title.trim()) return
+    const token = adminToken
+    const signal = token && getAdminSignal(token)
+    if (!token || !signal || !form.title.trim()) return
+    const finish = beginMutation("publish-notice", signal)
+    if (!finish) return
 
     setSubmitting(true)
     setNoticesError("")
@@ -322,16 +529,38 @@ export default function Admin() {
 
       fd.append("content", form.content.trim())
 
-      if (pdfFile) fd.append("pdf", pdfFile)
-
-      const res = await adminFetch("/api/notices", { method: "POST", body: fd })
-
-      if (!res.ok) {
-        const err = await res.json()
-        throw new Error(err.error || "Upload failed")
+      const headers = new Headers()
+      if (pdfFile) {
+        const fields = JSON.stringify([...fd])
+        if (pdfDraft.current?.file !== pdfFile || pdfDraft.current.fields !== fields) {
+          pdfDraft.current = { file: pdfFile, fields, key: crypto.randomUUID() }
+        }
+        headers.set("Idempotency-Key", pdfDraft.current.key)
+        fd.append("pdf", pdfFile)
       }
 
+      const url = pdfFile ? pdfApiUrl("/api/notices") : "/api/notices"
+      const res = await adminFetch(token, url, {
+        method: "POST", body: fd, signal, headers, redirect: pdfFile ? "error" : undefined,
+      }).catch(error => {
+        if (!pdfFile || signal.aborted) throw error
+        throw new Error("Could not confirm publishing. Retry the same PDF draft.")
+      })
+      if (!isCurrentSession(token, signal)) return
+      await validateMutation(res, pdfFile ? [200, 201] : [201],
+        notice => isRecord(notice) && hasText(notice.id) &&
+          hasText(notice.title) && hasText(notice.category) &&
+          typeof notice.important === "boolean" && typeof notice.content === "string" &&
+          hasText(notice.uploadedAt) &&
+          (pdfFile ? hasText(notice.filename) : notice.filename === null),
+        `Could not publish notice (HTTP ${res.status}).`,
+        pdfFile ? "Could not confirm publishing. Retry the same PDF draft." :
+          "Could not confirm publishing. The server returned an unexpected response.",
+      )
+      if (!isCurrentSession(token, signal)) return
+
       await fetchNotices()
+      if (!isCurrentSession(token, signal)) return
 
       setForm({
         title: "",
@@ -341,32 +570,45 @@ export default function Admin() {
       })
 
       setPdfFile(null)
-
+      pdfDraft.current = null
       if (fileInputRef.current) fileInputRef.current.value = ""
 
       setShowAddForm(false)
     } catch (e: unknown) {
+      if (!isCurrentSession(token, signal)) return
       setNoticesError(
         e instanceof Error ? e.message : "Failed to publish notice.",
       )
     } finally {
-      setSubmitting(false)
+      finish()
+      if (isCurrentSession(token, signal)) setSubmitting(false)
     }
   }
 
   // ── Notice: Delete ──────────────────────────────────────────────────────────
 
   const handleDeleteNotice = async (id: string) => {
-    if (!confirm("Delete this notice and its PDF?")) return
+    const token = adminToken
+    const signal = token && getAdminSignal(token)
+    if (!token || !signal) return
+    const finish = beginMutation(`delete-notice:${id}`, signal, "Delete this notice and its PDF?")
+    if (!finish) return
 
     try {
-      const res = await adminFetch(`/api/notices/${id}`, { method: "DELETE" })
+      const res = await adminFetch(token, `/api/notices/${id}`, { method: "DELETE", signal })
+      if (!isCurrentSession(token, signal)) return
 
-      if (!res.ok) throw new Error("Delete failed")
+      await validateMutation(res, [200], isMutationSuccess, "Delete failed")
+      if (!isCurrentSession(token, signal)) return
 
       setNotices((prev) => prev.filter((n) => n.id !== id))
+      if (noticesRequest.current) void fetchNotices()
     } catch (e: unknown) {
-      setNoticesError(e instanceof Error ? e.message : "Delete failed.")
+      if (isCurrentSession(token, signal)) {
+        setNoticesError(e instanceof Error ? e.message : "Delete failed.")
+      }
+    } finally {
+      finish()
     }
   }
 
@@ -396,7 +638,11 @@ export default function Admin() {
   // ── Gallery: Publish ────────────────────────────────────────────────────────
   const handleAddGallery = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!galleryForm.title.trim() || !galleryImage) return
+    const token = adminToken
+    const signal = token && getAdminSignal(token)
+    if (!token || !signal || !galleryForm.title.trim() || !galleryImage) return
+    const finish = beginMutation("upload-gallery", signal)
+    if (!finish) return
 
     setGallerySubmitting(true)
     setGalleryError("")
@@ -407,70 +653,111 @@ export default function Admin() {
       fd.append("description", galleryForm.description.trim())
       fd.append("image", galleryImage)
 
-      const res = await adminFetch("/api/gallery", { method: "POST", body: fd })
-      if (!res.ok) {
-        const err = await res.json()
-        throw new Error(err.error || "Upload failed")
-      }
+      const res = await adminFetch(token, "/api/gallery", { method: "POST", body: fd, signal })
+      if (!isCurrentSession(token, signal)) return
+      await validateMutation(res, [201], item => isRecord(item) && hasText(item.id) &&
+        hasText(item.title) && typeof item.description === "string" &&
+        hasText(item.filename) && hasText(item.uploadedAt), "Failed to publish photo.")
+      if (!isCurrentSession(token, signal)) return
 
       await fetchGallery()
+      if (!isCurrentSession(token, signal)) return
       setGalleryForm({ title: "", description: "" })
       setGalleryImage(null)
       if (galleryInputRef.current) galleryInputRef.current.value = ""
       setShowAddGalleryForm(false)
     } catch (e: unknown) {
+      if (!isCurrentSession(token, signal)) return
       setGalleryError(
         e instanceof Error ? e.message : "Failed to publish photo.",
       )
     } finally {
-      setGallerySubmitting(false)
+      finish()
+      if (isCurrentSession(token, signal)) setGallerySubmitting(false)
     }
   }
 
   // ── Gallery: Delete ─────────────────────────────────────────────────────────
   const handleDeleteGallery = async (id: string) => {
-    if (!confirm("Delete this gallery photo permanently?")) return
+    const token = adminToken
+    const signal = token && getAdminSignal(token)
+    if (!token || !signal) return
+    const finish = beginMutation(`delete-gallery:${id}`, signal, "Delete this gallery photo permanently?")
+    if (!finish) return
 
     try {
-      const res = await adminFetch(`/api/gallery/${id}`, { method: "DELETE" })
-      if (!res.ok) throw new Error("Delete failed")
+      const res = await adminFetch(token, `/api/gallery/${id}`, { method: "DELETE", signal })
+      if (!isCurrentSession(token, signal)) return
+      await validateMutation(res, [200], isMutationSuccess, "Delete failed")
+      if (!isCurrentSession(token, signal)) return
       setGallery((prev) => prev.filter((g) => g.id !== id))
+      if (galleryRequest.current) void fetchGallery()
     } catch (e: unknown) {
-      setGalleryError(e instanceof Error ? e.message : "Delete failed.")
+      if (isCurrentSession(token, signal)) {
+        setGalleryError(e instanceof Error ? e.message : "Delete failed.")
+      }
+    } finally {
+      finish()
     }
   }
 
   // ── Enquiry: Mark as read ───────────────────────────────────────────────────
 
   const handleMarkRead = async (id: string) => {
+    const token = adminToken
+    const signal = token && getAdminSignal(token)
+    if (!token || !signal) return
+    const finish = beginMutation(`read-enquiry:${id}`, signal)
+    if (!finish) return
+    setMarkReadError("")
     try {
-      await adminFetch(`/api/enquiries/${id}/read`, { method: "PATCH" })
+      const res = await adminFetch(token, `/api/enquiries/${id}/read`, { method: "PATCH", signal })
+      if (!isCurrentSession(token, signal)) return
+      await validateMutation(res, [200], isMutationSuccess, `Could not mark the enquiry as read (HTTP ${res.status}).`)
+      if (!isCurrentSession(token, signal)) return
 
       setEnquiries((prev) =>
         prev.map((e) => (e.id === id ? { ...e, read: true } : e)),
       )
-    } catch {
-      /* silent */
+      // A GET already in flight may hold the snapshot from before this PATCH.
+      if (enquiriesRequest.current) void fetchEnquiries()
+    } catch (error) {
+      if (isCurrentSession(token, signal)) {
+        setMarkReadError(error instanceof TypeError || !(error instanceof Error)
+          ? "Could not reach the server to mark the enquiry as read." : error.message)
+      }
+    } finally {
+      finish()
     }
   }
 
   // ── Enquiry: Delete ─────────────────────────────────────────────────────────
 
   const handleDeleteEnquiry = async (id: string) => {
-    if (!confirm("Delete this enquiry permanently?")) return
+    const token = adminToken
+    const signal = token && getAdminSignal(token)
+    if (!token || !signal) return
+    const finish = beginMutation(`delete-enquiry:${id}`, signal, "Delete this enquiry permanently?")
+    if (!finish) return
+    setDeleteEnquiryError("")
 
     try {
-      const res = await adminFetch(`/api/enquiries/${id}`, { method: "DELETE" })
-
-      if (!res.ok) throw new Error("Delete failed")
-
-      setEnquiries((prev) => prev.filter((e) => e.id !== id))
+      const res = await adminFetch(token, `/api/enquiries/${id}`, { method: "DELETE", signal })
+      if (!isCurrentSession(token, signal)) return
+      await validateMutation(res, [200], value => isRecord(value) && value.success === true &&
+        isRecord(value.deleted) && typeof value.deleted.name === "string", "Delete failed")
+      if (!isCurrentSession(token, signal)) return
 
       setExpandedEnquiry((current) => (current === id ? null : current))
 
       changeTab("enquiries")
+      await fetchEnquiries()
     } catch (e: unknown) {
-      setEnquiriesError(e instanceof Error ? e.message : "Delete failed.")
+      if (isCurrentSession(token, signal)) {
+        setDeleteEnquiryError(e instanceof Error ? e.message : "Delete failed.")
+      }
+    } finally {
+      finish()
     }
   }
 
@@ -841,7 +1128,7 @@ export default function Admin() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Attach PDF{" "}
                     <span className="text-slate-400 font-normal">
-                      (optional, max 20 MB)
+                      (optional, max 20 MiB)
                     </span>
                   </label>
                   <div
@@ -1031,17 +1318,20 @@ export default function Admin() {
                             </span>
                           )}
                         </p>
+                        {n.originalName && (
+                          <p className="mt-0.5 break-all text-xs text-slate-500">
+                            {n.originalName}
+                          </p>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 self-end sm:self-center flex-shrink-0">
                       {n.filename && (
                         <a
-                          href={`/api/uploads/${n.filename}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          href={noticePdfUrl(n.filename)}
                           className="text-xs text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1"
                         >
-                          <span>👁</span> View PDF
+                          Download PDF
                         </a>
                       )}
                       <button
@@ -1086,6 +1376,10 @@ export default function Admin() {
                 >
                   🔄 Refresh
                 </button>
+                <button type="button" onClick={exportEnquiries} disabled={exporting}
+                  className="text-xs px-3 py-2 border border-slate-300 rounded-xl hover:bg-slate-50 font-medium text-slate-600 disabled:opacity-50">
+                  {exporting ? "Exporting…" : "Export to Excel"}
+                </button>
                 {unreadCount > 0 && (
                   <span className="text-xs font-bold px-3 py-2 rounded-xl bg-red-100 text-red-700">
                     {unreadCount} unread
@@ -1094,17 +1388,25 @@ export default function Admin() {
               </div>
             </div>
 
-            {enquiriesError && (
-              <div className="mx-6 my-4 bg-red-50 border border-red-200 rounded-xl p-3 text-red-700 text-xs">
-                <span className="font-bold">⚠️ </span>
-                {enquiriesError}
-              </div>
+            {exportMessage && <p role="status" className="mx-6 my-4 text-sm">{exportMessage}</p>}
+            {markReadError && (
+              <p role="alert" className="mx-6 my-4 text-sm text-red-700">{markReadError}</p>
             )}
-
+            {deleteEnquiryError && (
+              <p role="alert" className="mx-6 my-4 text-sm text-red-700">{deleteEnquiryError}</p>
+            )}
             {enquiriesLoading ? (
               <div className="p-12 text-center text-slate-400">
                 <div className="animate-spin inline-block w-8 h-8 border-4 border-slate-200 border-t-[#1e3764] rounded-full mb-3" />
                 <p className="text-sm font-medium">Loading enquiries...</p>
+              </div>
+            ) : enquiriesError ? (
+              <div className="mx-6 my-4 flex items-center justify-between gap-3 bg-red-50 border border-red-200 rounded-xl p-3 text-red-700 text-xs">
+                <p role="alert">{enquiriesError}</p>
+                <button type="button" onClick={fetchEnquiries}
+                  className="shrink-0 rounded-lg border border-red-200 px-3 py-2 font-semibold hover:bg-red-100">
+                  Retry
+                </button>
               </div>
             ) : (
               <div className="divide-y divide-slate-100">

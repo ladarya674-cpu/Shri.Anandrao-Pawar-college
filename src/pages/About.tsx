@@ -49,17 +49,9 @@ const committees = [
 
   "Cultural & Events Committee",
 
-  "Gymkhana & Sports Council",
+  "Sports Council",
 
   "Examination Cell",
-
-  "Internal Quality Assurance Cell (IQAC)",
-
-  "Anti-Ragging Squad",
-
-  "Women Development Cell (WDC)",
-
-  "Student Welfare & Counselling",
 ]
 
 export default function About() {

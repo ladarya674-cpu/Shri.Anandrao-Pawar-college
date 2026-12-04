@@ -14,6 +14,10 @@ import seminarHall from "@/imports/1000323353.jpg"
 
 import conferenceRoom from "@/imports/1000323338.jpg"
 
+import classroom from "@/imports/Classroom.webp"
+
+import sportsGround from "@/imports/Ground.webp"
+
 const facilities = [
   {
     title: "Central Knowledge Library",
@@ -132,6 +136,30 @@ const facilities = [
     ],
 
     tag: "Leadership",
+  },
+
+  {
+    title: "Classroom",
+
+    desc: "Students and teachers meet here for regular classes and discussion.",
+
+    img: classroom,
+
+    stats: ["Regular Classes", "Classroom Learning"],
+
+    tag: "Academic Space",
+  },
+
+  {
+    title: "Sports Ground",
+
+    desc: "The college uses this outdoor space for sports and student activities.",
+
+    img: sportsGround,
+
+    stats: ["Outdoor Sports", "Student Activities"],
+
+    tag: "Sports & Recreation",
   },
 ]
 

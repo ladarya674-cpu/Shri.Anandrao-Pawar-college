@@ -27,23 +27,6 @@ const foundation = [
   },
 ]
 
-const managementCommittee = [
-  ["१.", "श्री. प्रशांत देवळेकर", "अध्यक्ष"],
-  ["२.", "सौ. सई वरवाटकर", "उपाध्यक्षा"],
-  ["३.", "श्री. अशोक मेहेंदळे", "उपाध्यक्ष"],
-  ["४.", "श्री. उल्हास पवार", "उपाध्यक्ष"],
-  ["५.", "श्री. वसंत उदेग", "विश्वस्त"],
-  ["६.", "डॉ. यतीन जाधव", "विश्वस्त"],
-  ["७.", "श्री. राजेश खेडेकर", "कार्याध्यक्ष"],
-  ["८.", "श्री. कुंदन खातू", "उपकार्याध्यक्ष"],
-  ["९.", "श्री. मल्लेश लकेश्री", "कार्यवाह"],
-  ["१०.", "श्री. सिद्धेश लाड", "कोषाध्यक्ष"],
-  ["११.", "श्री. सुहास चव्हाण", "संचालक"],
-  ["१२.", "सौ. शिल्पा जागुष्टे", "संचालिका"],
-  ["१३.", "श्री. विलास चिपळूणकर", "संचालक"],
-  ["१४.", "श्री. शालिग्राम विखारे", "संचालक"],
-] as const
-
 const committees = [
   "National Service Scheme (NSS)",
 
@@ -249,45 +232,6 @@ export default function About() {
                 )}
               </div>
             ))}
-          </div>
-        </section>
-
-        <section className="mb-16 rounded-3xl border border-slate-200 bg-white p-3 shadow-sm sm:p-8">
-          <h2
-            id="management-committee-heading"
-            className="mb-4 border-l-4 border-amber-500 pl-3 font-bold text-primary"
-          >
-            Management Committee
-          </h2>
-          <div
-            role="region"
-            aria-labelledby="management-committee-heading"
-            tabIndex={0}
-            className="overflow-x-auto rounded-xl border border-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            <table lang="mr" className="w-full text-left text-sm leading-relaxed text-slate-700 sm:text-base">
-              <caption className="bg-slate-50 px-2 py-3 text-left font-semibold text-primary sm:px-4">
-                श्रीराम एज्युकेशन सोसायटी, चिपळूण (२०२५–२०३०)
-              </caption>
-              <thead className="bg-primary text-white">
-                <tr>
-                  <th scope="col" className="w-px whitespace-nowrap px-2 py-2 sm:px-4">
-                    अ.क्र.
-                  </th>
-                  <th scope="col" className="w-3/5 px-2 py-2 sm:px-4">नाव</th>
-                  <th scope="col" className="px-2 py-2 sm:px-4">पदनाम</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {managementCommittee.map(([serial, name, designation]) => (
-                  <tr key={serial} className="align-top">
-                    <td className="whitespace-nowrap px-2 py-2 sm:px-4">{serial}</td>
-                    <td className="px-2 py-2 sm:px-4">{name}</td>
-                    <td className="px-2 py-2 sm:px-4">{designation}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
         </section>
 

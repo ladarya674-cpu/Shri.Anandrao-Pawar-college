@@ -114,7 +114,6 @@ const collegeSubjectGroups: readonly { heading: string; faculties: readonly Facu
           "Mathematics",
           "Geography",
           "Biology",
-          "Geography",
         ],
       },
     ],
@@ -333,6 +332,17 @@ export default function Academics() {
                   </div>
                 </div>
               ))}
+              <div className="rounded-xl border border-slate-200 p-5 bg-slate-50 flex flex-col justify-between">
+                <h3
+                  className="font-bold text-base sm:text-lg text-[#1e3764] mb-1"
+                  style={{ fontFamily: "Fraunces, Georgia, serif" }}
+                >
+                  Professional Course
+                </h3>
+                <div className="pt-3 mt-3 border-t border-slate-200 text-[11px] text-slate-500 font-medium">
+                  ✓ Affiliated to University of Mumbai
+                </div>
+              </div>
             </div>
           </div>
         </div>

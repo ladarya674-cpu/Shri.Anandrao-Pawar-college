@@ -255,40 +255,20 @@ export default function Home() {
                   </h2>
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-6 items-start my-4">
-                  {/* Dignified Principal Academic Badge / Portrait Frame */}
-                  <div className="flex-shrink-0 mx-auto sm:mx-0">
-                    <div className="w-32 h-40 sm:w-36 sm:h-44 rounded-2xl bg-gradient-to-br from-slate-100 to-slate-200 border-2 border-amber-300 p-2 flex flex-col items-center justify-center text-center shadow-inner relative overflow-hidden group">
-                      <div className="w-16 h-16 rounded-full bg-[#1e3764] text-amber-300 flex items-center justify-center text-2xl font-bold shadow mb-2">
-                        🎓
-                      </div>
-                      <span className="text-xs font-bold text-[#1e3764]">
-                        Office of the
-                      </span>
-                      <span className="text-xs font-semibold text-slate-600">
-                        Principal
-                      </span>
-                      <span className="text-[10px] text-amber-700 mt-1 font-medium bg-amber-100 px-2 py-0.5 rounded-full">
-                        S.A.P. College
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="min-w-0 space-y-3 text-slate-600 text-sm leading-relaxed">
-                    <p className="italic text-slate-700 bg-amber-50/60 p-3 rounded-xl border-l-4 border-amber-500">
-                      "Education is not merely the accumulation of facts; it is
-                      the ignition of intellect, character building, and social
-                      responsibility."
-                    </p>
-                    <h3 className="text-base font-bold text-primary">
-                      Message from the Principal
-                    </h3>
-                    <p>Dear Students, Parents, and Well-Wishers,</p>
-                    <p>
-                      It gives me immense pleasure to welcome you to Shri Anandrao Pawar
-                      Jr. and Sr. College.
-                    </p>
-                  </div>
+                <div className="my-4 min-w-0 space-y-3 text-slate-600 text-sm leading-relaxed">
+                  <p className="italic text-slate-700 bg-amber-50/60 p-3 rounded-xl border-l-4 border-amber-500">
+                    "Education is not merely the accumulation of facts; it is
+                    the ignition of intellect, character building, and social
+                    responsibility."
+                  </p>
+                  <h3 className="text-base font-bold text-primary">
+                    Message from the Principal
+                  </h3>
+                  <p>Dear Students, Parents, and Well-Wishers,</p>
+                  <p>
+                    It gives me immense pleasure to welcome you to Shri Anandrao Pawar
+                    Jr. and Sr. College.
+                  </p>
                 </div>
               </div>
 

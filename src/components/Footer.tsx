@@ -120,6 +120,7 @@ export default function Footer() {
               <li className="pl-3 text-xs">• Bachelor of Arts (B.A.)</li>
               <li className="pl-3 text-xs">• Bachelor of Commerce (B.Com)</li>
               <li className="pl-3 text-xs">• Bachelor of Science (B.Sc.)</li>
+              <li className="pl-3 text-xs">• Professional Course</li>
             </ul>
           </div>
 

@@ -6,6 +6,8 @@ import Home from "../pages/Home"
 
 import About from "../pages/About"
 
+import Committee from "../pages/Committee"
+
 import Academics from "../pages/Academics"
 
 import Infrastructure from "../pages/Infrastructure"
@@ -30,6 +32,8 @@ export const router = createBrowserRouter([
       { index: true, Component: Home },
 
       { path: "about", Component: About },
+
+      { path: "committee", Component: Committee },
 
       { path: "academics", Component: Academics },
 

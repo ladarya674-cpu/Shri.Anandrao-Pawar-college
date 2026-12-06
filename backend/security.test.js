@@ -649,7 +649,7 @@ test("HTTP API security and compatibility with isolated adapters", async (t) => 
   await t.test("invalid and valid enquiries share one limit under concurrency", async () => {
     assert.equal((await post("/enquiries", "{")).status, 400)
     assert.equal((await post("/enquiries", {})).status, 400)
-    const enquiry = { name: "Test Student", email: "student@gmail.com", message: "Example" }
+    const enquiry = { name: "Test Student", email: "student@gmail.com", phone: "0123456789", message: "Example" }
     const responses = await Promise.all(Array.from({ length: 20 }, () => post("/enquiries", enquiry)))
     assert.equal(responses.filter(({ status }) => status === 201).length, 18)
     const blocked = responses.filter(({ status }) => status === 429)
@@ -659,6 +659,16 @@ test("HTTP API security and compatibility with isolated adapters", async (t) => 
     const success = await responses.find(({ status }) => status === 201).json()
     assert.equal(success.success, true)
     assert.equal(success.enquiry.message, enquiry.message)
+  })
+
+  await t.test("enquiries require a ten-digit phone string", async (t) => {
+    // Start a fresh window after the concurrency test exhausted the shared IP's limit.
+    const nextWindow = Date.now() + 60 * 60 * 1000
+    t.mock.method(Date, "now", () => nextWindow)
+    for (const phone of [undefined, null, "", 1234567890, "012345678", "01234567890", "012345678x"]) {
+      const response = await post("/enquiries", { name: "Test Student", email: "student@gmail.com", phone, message: "Example" })
+      assert.equal(response.status, 400, `phone = ${JSON.stringify(phone)}`)
+    }
   })
 
   await t.test("uploads enforce MIME, signature, and size before Cloudinary", async () => {

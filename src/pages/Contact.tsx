@@ -17,7 +17,7 @@ function isGmail(email: string) {
 }
 
 function isValidPhone(phone: string) {
-  return !phone || /^\d{10}$/.test(phone)
+  return /^\d{10}$/.test(phone)
 }
 
 function isValidName(name: string) {
@@ -340,10 +340,11 @@ export default function Contact() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                        Contact Mobile No.
+                        Contact Mobile No. <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="tel"
+                        required
                         value={formData.phone}
                         onChange={handlePhoneChange}
                         placeholder="Enter 10-digit mobile number"

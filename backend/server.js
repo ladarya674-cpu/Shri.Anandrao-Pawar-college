@@ -709,9 +709,7 @@ app.post("/api/enquiries", async (req, res) => {
   if (message.trim().length > 2000)
     return res.status(400).json({ error: "Message is too long." })
 
-  // Phone is optional, but a supplied number must contain exactly 10 digits.
-
-  if (phone && (typeof phone !== "string" || !/^\d{10}$/.test(phone.trim()))) {
+  if (typeof phone !== "string" || !/^\d{10}$/.test(phone.trim())) {
     return res
       .status(400)
       .json({ error: "Phone number must contain exactly 10 digits." })
@@ -736,7 +734,7 @@ app.post("/api/enquiries", async (req, res) => {
     const nowIso = new Date().toISOString()
     const cleanName = name.trim()
     const cleanEmail = email.trim().toLowerCase()
-    const cleanPhone = phone ? phone.trim() : null
+    const cleanPhone = phone.trim()
     const cleanSubject = subject || "General"
     const cleanMessage = message.trim()
 

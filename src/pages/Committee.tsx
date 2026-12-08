@@ -30,27 +30,26 @@ const collegeCommittee = [
 ] as const
 
 const developmentCommittee = [
-  ["1", "Mr. Lakeshri Mallesh A.", "Chairman"],
-  ["2", "Mrs. Varvatkar Saee S.", "Management Representative"],
-  ["3", "Mr. Devalekar Prashant J.", "Management Representative"],
-  ["4", "Mr. Lad Siddhesh D.", "Management Representative"],
-  ["5", "Mr. Patekar Prashant", "Management Representative"],
-  ["6", "Mr. Yadav Prashant B.", "Member (Social Activist)"],
-  ["7", "Dr. Patil Arun A.", "Member (Research & Development)"],
-  ["8", "Mr. Kovale Nihar", "Member (Social Activist)"],
-  ["9", "Mr. Bandagale Yogesh", "Member (Social Activist)"],
-  ["10", "Mr. Patekar Prashant", "Member"],
-  ["11", "I/C Prin. Soman Aruna V.", "Principal Secretary"],
-  ["12", "Mr. Humane Sudhir A.", "Teaching Staff Representative"],
-  ["13", "Mrs. Gurav Karishma V.", "Teaching Staff Representative"],
-  ["14", "Mrs. Pathan Reshma K.", "Teaching Staff Representative"],
-  ["15", "Mrs. Pathare Anuja S.", "Non-Teaching Staff Representative"],
+  ["१", "श्री. मल्लेश लकेश्री", "अध्यक्ष"],
+  ["२", "सौ. सई वरवाटकर", "संस्था प्रतिनिधी"],
+  ["३", "श्री. प्रशांत देवळेकर", "संस्था प्रतिनिधी"],
+  ["४", "श्री. सिद्धेश लाड", "संस्था प्रतिनिधी"],
+  ["५", "श्री. प्रशांत पाटेकर", "सदस्य"],
+  ["६", "श्री. प्रशांत यादव", "सदस्य"],
+  ["७", "डॉ. अरुण पाटील", "सदस्य"],
+  ["८", "श्री. निहार कोवळे", "सदस्य"],
+  ["९", "श्री. योगेश बांडागळे", "सदस्य"],
+  ["१०", "सौ. अरूणा सोमण", "प्राचार्या सचिव"],
+  ["११", "श्री. सुधीर हुमणे", "शिक्षक प्रतिनिधी"],
+  ["१२", "सौ. करिष्मा गुरव", "शिक्षक प्रतिनिधी"],
+  ["१३", "सौ. रेश्मा पठाण", "शिक्षक प्रतिनिधी"],
+  ["१४", "सौ. अनुजा पाथरे", "शिक्षकेतर प्रतिनिधी"],
 ] as const
 
 const sections = [
   { id: "management-committee-heading", title: "Management Committee", lang: "mr", headers: ["अ.क्र.", "नाव", "पदनाम"], rows: managementCommittee, caption: "श्रीराम एज्युकेशन सोसायटी, चिपळूण (२०२५–२०३०)" },
   { id: "college-committee-heading", title: <>College Committee (<span lang="mr">कॉलेज कमिटी</span>)</>, lang: "mr", headers: ["अ.क्र.", "नाव", "पद"], rows: collegeCommittee },
-  { id: "development-committee-heading", title: "College Development Committee", lang: "en", headers: ["Sr. No.", "Name", "Designation"], rows: developmentCommittee },
+  { id: "development-committee-heading", title: <span lang="mr">महाविद्यालय विकास समिती</span>, lang: "mr", headers: ["अ. क्र.", "नाव", "पद"], rows: developmentCommittee },
 ]
 
 export default function Committee() {

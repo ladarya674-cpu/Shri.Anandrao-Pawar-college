@@ -83,6 +83,8 @@ export default function Footer() {
 
                 { to: "/academics", label: "Academics" },
 
+                { to: "/committee", label: "Committee" },
+
                 { to: "/infrastructure", label: "Campus Infrastructure" },
 
                 { to: "/gallery", label: "Gallery" },
